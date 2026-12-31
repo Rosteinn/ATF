@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://art.atf.invalid https://image.tmdb.org https://lain.bgm.tv https://lain.bangumi.tv https://static.tvmaze.com https://static2.tvmaze.com https://media.kitsu.app; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+<title>ATF · AnimeTvFilm Manager</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="layout.css">
+<link rel="stylesheet" href="detail.css">
+<link rel="stylesheet" href="dialogs.css">
+<link rel="stylesheet" href="gallery.css">
+<link rel="stylesheet" href="library.css">
+<link rel="stylesheet" href="premieres.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="shell">
+ <button type="button" class="icon-btn" id="back" data-act="back" title="返回上一页 (Esc)" aria-label="返回上一页" aria-keyshortcuts="Escape" disabled hidden></button>
+ <aside id="side" aria-label="媒体导航"></aside>
+ <header id="bar">
+   <h1 id="heading" class="trim">主页</h1>
+   <div class="spacer"></div>
+   <button type="button" class="light small" id="job" data-act="job" hidden>
+    <svg aria-hidden="true" class="spin" viewBox="0 0 16 16" fill="none">
+     <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="29 12"/>
+    </svg><span class="job-label"></span>
+   </button>
+   <button class="toolbar-button" data-act="find" id="find" title="搜索作品 (Ctrl+K)"></button>
+   <label class="search" hidden><span id="lens"></span><input id="search" autocomplete="off" placeholder="搜索作品、原名或标签" type="search" maxlength="180" aria-label="搜索片库"><button type="button" data-act="endSearch" class="icon-btn" aria-label="关闭搜索" id="endSearch"></button></label>
+   <button class="icon-btn" id="menu" aria-label="更多操作" title="更多操作" popovertarget="commands"></button>
+ </header>
+ <div id="commands" class="flyout" popover>
+   <div id="homeSize" hidden>
+     <span id="sizeLabel">显示方式</span>
+     <div class="segment" role="group" aria-labelledby="sizeLabel">
+       <button type="button" data-act="homeSize" data-value="small" title="小号海报" aria-label="小号海报">小</button>
+       <button type="button" data-act="homeSize" data-value="medium" title="中号海报" aria-label="中号海报">中</button>
+       <button type="button" data-act="homeSize" data-value="large" title="大号海报" aria-label="大号海报">大</button>
+     </div>
+   </div>
+   <button id="add" data-act="add"></button><button id="newWish" data-act="wish"></button>
+   <hr><button id="sync" data-act="scan" aria-keyshortcuts="F5" title="重新扫描已添加的媒体位置 (F5)"></button><button id="allWorks" data-go="all"></button>
+   <hr><button id="openWall" data-go="wall"></button><button id="openAnnual" data-go="annual"></button>
+ </div>
+ <div id="sortMenu" class="flyout" role="dialog" aria-label="作品排序" popover></div>
+ <div id="premiereMenu" class="flyout" role="menu" aria-label="发现作品操作" popover>
+   <button id="wishPremiere" role="menuitem" type="button"></button>
+ </div>
+ <div id="connectionAlert" role="alert" hidden></div>
+ <main id="view" tabindex="-1"><div class="loader"><span class="spin"></span> 正在读取片库</div></main>
+</div>
+<dialog id="seriesCard" aria-labelledby="seriesTitle"></dialog>
+<dialog id="modal" aria-label="选项"></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

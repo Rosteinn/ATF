@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="282.24" height="256" viewBox="-1 -6 268 268" preserveAspectRatio="none">
+  <title>AnimeTvFilm Manager</title>
+  <g transform="matrix(1 0 -.05 1 10.95 0)" fill="#fff" stroke="#0d0d0d" stroke-width="3.2" stroke-linejoin="round" fill-rule="evenodd">
+    <path d="M5.5 219 101 37h13l50 182h-28l-14-53H61l-28 53Zm67-77h44l-14-50Z"/>
+    <path d="M170 37h80.5L249 53h-31l-6 63h-19l6-63h-30.5Z"/>
+    <path d="M181 136h62l-1.5 16H199l-1.5 17h38l-1.5 16h-38l-3.5 34h-19.5Z"/>
+  </g>
+</svg>

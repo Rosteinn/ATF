@@ -1,0 +1,14 @@
+# Keep the source and UI byte-identical on Windows and Unix checkouts.
+* text=auto eol=lf
+*.sln -text whitespace=cr-at-eol
+*.lock.json -text whitespace=cr-at-eol
+*.txt -text whitespace=cr-at-eol
+tools/publish.ps1 -text whitespace=cr-at-eol
+tools/installer/*.ps1 -text whitespace=cr-at-eol
+tools/installer/*.nsi -text whitespace=cr-at-eol
+LICENSE -text
+# Distribute third-party notices exactly as supplied by their authors.
+Notices/DotNet-ThirdParty.txt -whitespace
+Notices/WebView2-License.txt -whitespace
+*.ico binary
+*.gz binary

@@ -1,0 +1,35 @@
+﻿ATF 1.0   ·   资料来源与组件说明
+
+动漫索引
+bangumi-data 0.3.242，由 bangumi-data 项目贡献者整理。
+https://github.com/bangumi-data/bangumi-data
+授权方式为 CC BY 4.0。https://creativecommons.org/licenses/by/4.0/
+本程序筛选已关联 Bangumi 的记录，精简并重排列出多语种片名、年份、类型与来源编号，去重后压缩保存。索引未收录海报、正文和分集视频。转换程序见源码 tools/build-index.cjs。
+
+在线服务
+Bangumi 番组计划   https://bgm.tv/
+Bangumi 小电视图标来自 https://bangumi.tv/img/favicon.ico ，用于标识 Bangumi 服务。
+API 文档   https://github.com/bangumi/api
+条目主图、周历、关联作品、按月新番和收藏人数由 Bangumi 公开接口提供。ATF 根据主图实际宽高判断横图是否适用，根据各收藏状态的人数之和排列热门作品。节目排期以实际播出为准。
+TVmaze   https://www.tvmaze.com/api
+Kitsu   https://kitsu.app/
+Kitsu 图片接口   https://hummingbird-me.github.io/api-docs/
+TVmaze 提供的剧集资料遵循 CC BY-SA。https://creativecommons.org/licenses/by-sa/4.0/
+应用在本地整理作品字段、按季筛选分集并将简介转为纯文本。
+The Movie Database   https://www.themoviedb.org/
+电影合集与分季资料   https://developer.themoviedb.org/reference/collection-details
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+TMDB 标识用于注明资料来源。各站点提供的图片和作品资料由相应权利人持有。分享包不含个人片库和在线缓存。
+
+运行组件
+.NET Runtime、Windows Desktop Runtime 和 Microsoft.Data.Sqlite.Core 由 Microsoft 及贡献者提供。请参阅同目录的 DotNet-MIT.txt、WindowsDesktop-MIT.txt 和 DotNet-ThirdParty.txt。
+https://github.com/dotnet/runtime
+https://github.com/dotnet/efcore
+SQLitePCLRaw 由 Eric Sink 及贡献者提供，采用 Apache License 2.0，见 Apache-2.0.txt。
+https://github.com/ericsink/SQLitePCL.raw
+WebView2 SDK 由 Microsoft 提供，见 WebView2-License.txt 和 WebView2-Notice.txt。
+系统提供的 WebView2 Runtime 和 Windows SQLite，以及外置的 PotPlayer 和 FFprobe 均不随包分发。
+
+ATF 许可
+ATF 自有代码和构建脚本按 GNU 通用公共许可证第 3 版（GPL-3.0-only）发布，全文见程序目录中的 LICENSE。
+本版对应源码和安装脚本见同一发行页的 ATF-v1.0-source.zip。以上第三方组件、资料和标识各自适用原有条款。
