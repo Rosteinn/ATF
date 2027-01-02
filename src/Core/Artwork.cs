@@ -92,7 +92,7 @@ public sealed partial class Providers
             }
             if(detail.I("type")!=2||detail.L("id")!=id||detail.B("nsfw"))throw new ProviderException("请选择公开的动漫条目。");
             var im=detail.At("images");
-            Add("poster",im.S("large",im.S("common",im.S("medium"))),im.S("medium"),"条目封面");
+            Add("poster",BangumiNetwork.Cover(im.S("large",im.S("common",im.S("medium")))),BangumiNetwork.Cover(im.S("medium")),"条目封面");
         }else throw new ArgumentException("不支持这个图片来源。");
         return(list,notes);
     }
@@ -108,7 +108,7 @@ public sealed partial class Catalog
     };
     static string OriginLabel(string url)=>Uri.TryCreate(url,UriKind.Absolute,out var u)?u.Host switch {
         "image.tmdb.org"=>"tmdb","static.tvmaze.com" or "static2.tvmaze.com"=>"maze",
-        "lain.bgm.tv" or "lain.bangumi.tv"=>"bgm","media.kitsu.app"=>"kitsu",_=>"local"}:"local";
+        "lain.bgm.tv"=>"bgm","media.kitsu.app"=>"kitsu",_=>"local"}:"local";
     static ArtSource? LinkedTmdb(long bgmId,int season)
     {
         var parts=AnimeIndex.Get(bgmId)?.Tmdb?.Split('/');

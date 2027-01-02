@@ -40,6 +40,7 @@ ui/premieres.js
 ui/renderer-worker.js
 ui/resources.js
 ui/review.js
+ui/search.js
 ui/series.js
 ui/settings.js
 ui/shelves.js
@@ -47,6 +48,7 @@ ui/sorting.js
 ui/spoilers.js
 ui/startup.js
 ui/theme.css
+ui/updates.js
 ui/viewing.js
 ui/views.js
 使用说明.txt

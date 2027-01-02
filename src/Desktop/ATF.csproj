@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\tests\motion-webview.js" LogicalName="motion-webview.js" Condition="'$(Configuration)'=='Debug'" />
+    <Compile Include="..\..\tests\UpdateTestHttp.cs" Link="UpdateTestHttp.cs" Condition="'$(Configuration)'=='Debug'" />
     <ProjectReference Include="..\Core\ATF.Core.csproj" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <!-- WebView2 resolves the complete UI, including .ico files, from the mapped folder on disk. -->

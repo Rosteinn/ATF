@@ -41,17 +41,29 @@ public sealed partial class Providers : IDisposable
     public Providers(ISecrets keys,HttpMessageHandler? handler=null)
     {
         secrets=keys;
-        client=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.All})
-            { Timeout=TimeSpan.FromSeconds(14),MaxResponseContentBufferSize=12*1024*1024 };
+        client=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,AutomaticDecompression=DecompressionMethods.All})
+            { Timeout=Timeout.InfiniteTimeSpan,MaxResponseContentBufferSize=12*1024*1024 };
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",BuildInfo.UserAgent);
     }
     public bool Has(string service)=>Connection(service).Usable;
     public void Dispose(){client.Dispose();rate.Dispose();}
     static string Escape(string value)=>Uri.EscapeDataString(value);
     public static string Label(string provider)=>provider switch {"bgm"=>"Bangumi","tmdbTv" or "tmdbMovie"=>"TMDB","maze"=>"TVmaze","kitsu"=>"Kitsu",_=>"资料源"};
-    async Task<JsonElement> Request(string url,CancellationToken ct,string token="",object? body=null,HttpMethod? method=null,bool observe=true,Func<bool>? stillCurrent=null)
+    async Task<JsonElement> Request(string url,CancellationToken ct,string token="",object? body=null,HttpMethod? method=null,bool observe=true,Func<bool>? stillCurrent=null,string? animeKeyword=null)
     {
         var site=new Uri(url).Host switch{"api.bgm.tv"=>"Bangumi","api.themoviedb.org"=>"TMDB","api.tvmaze.com"=>"TVmaze","kitsu.app"=>"Kitsu", _=>throw new InvalidOperationException("未知资料源。")};
+        var route=site=="Bangumi"?Network.Current:null;
+        using var selection=route==null?null:CancellationTokenSource.CreateLinkedTokenSource(ct,route.Changed);
+        ct=selection?.Token??ct;
+        if(route?.Mirror==true){
+            if(token!=""||method!=null||body!=null||stillCurrent!=null)throw new ProviderException(BangumiNetwork.Paused);
+            url=BangumiNetwork.PublicApi(new Uri(url),animeKeyword!=null).AbsoluteUri;
+            site="Bangumi 镜像网站";
+        }
+        if(animeKeyword!=null){
+            if(route?.Mirror==true)ValidateSearchTerm(animeKeyword);
+            body=new{keyword=animeKeyword,filter=new{type=new[]{2},nsfw=false}};
+        }
         var key=token==""||!observe?"":site=="Bangumi"?"bgm":site=="TMDB"?"tmdb":"";
         if(token!=""&&site is not ("Bangumi" or "TMDB"))throw new InvalidOperationException("禁止向公开图片源发送令牌。");
         long requestVersion=Interlocked.Increment(ref sequence);
@@ -74,10 +86,14 @@ public sealed partial class Providers : IDisposable
         }
         try{
             if(stillCurrent!=null&&!stillCurrent())throw new ProviderException("账号、同步设置或作品已变更，已停止本次提交。",409);
-            using var response=await client.SendAsync(request,ct);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(route?.Mirror==true?25:14));
+            using var response=await client.SendAsync(request,timeout.Token);
+            ct.ThrowIfCancellationRequested();
             int code=(int)response.StatusCode;
             ResponseStatus(key,token,requestVersion,code);
             if(!response.IsSuccessStatusCode)throw new ProviderException(code switch {
+                401 when route?.Mirror==true=>"镜像网站暂不接受公开访问，请切换至 Bangumi 官方网站或稍后重试。",
                 401=>$"{site} 令牌无效或已过期，请在设置中重新连接。",
                 403=>$"{site} 拒绝访问，请检查权限或网络。",
                 404=>$"{site} 没有找到该条目。",
@@ -90,8 +106,19 @@ public sealed partial class Providers : IDisposable
             if(json.Length==0)return default;
             using var doc=JsonDocument.Parse(json);
             return doc.RootElement.Clone();
-        }catch(TaskCanceledException)when(!ct.IsCancellationRequested){ResponseStatus(key,token,requestVersion,0);throw new ProviderException($"{site} 连接超时，请稍后再试。");}
-        catch(HttpRequestException error){ResponseStatus(key,token,requestVersion,0);throw new ProviderException($"暂时无法连接 {site}，本地资料仍可使用。",inner:error);}
+        }catch(Exception e)when(!ct.IsCancellationRequested&&(e is OperationCanceledException||BangumiNetwork.TimedOut(e))){
+            ResponseStatus(key,token,requestVersion,0);
+            NotifyInterruption(route,BangumiInterruption.Timeout);
+            throw new ProviderException($"{site} 连接超时，请稍后再试。");
+        }
+        catch(HttpRequestException error){
+            ct.ThrowIfCancellationRequested();ResponseStatus(key,token,requestVersion,0);
+            if(route!=null&&BangumiNetwork.Reset(error)){
+                NotifyInterruption(route,BangumiInterruption.Reset);
+                throw new ProviderException($"{site} 连接中断，请稍后再试。");
+            }
+            throw new ProviderException($"暂时无法连接 {site}，本地资料仍可使用。",inner:error);
+        }
         catch(JsonException){throw new ProviderException($"{site} 返回了无法读取的资料。");}
     }
     static decimal? Score(decimal n)=>n is >0 and <=10?Math.Round(n,1):null;
@@ -135,7 +162,8 @@ public sealed partial class Providers : IDisposable
         if(Uri.TryCreate(q,UriKind.Absolute,out var u)&&u.Scheme is "http" or "https")throw new ArgumentException("请粘贴 Bangumi、TMDB 或 TVmaze 的作品链接。");
         if(source=="local")return AnimeIndex.Search(q,20);
         if(source=="bgm"){
-            var json=await Request(Bangumi+"search/subjects?limit=12",ct,body:new{keyword=q,filter=new{type=new[]{2},nsfw=false}});
+            if(!allowLink&&UsingMirror)return AnimeIndex.Search(q,20);
+            var json=await SearchAnimeSubjects(q,12,null,ct);
             return json.At("data").Items().Where(o=>!o.B("nsfw")).Select(BgmMeta).Where(m=>m.Id>0).ToList();
         }
         if(source=="maze"){
@@ -163,6 +191,7 @@ public sealed partial class Providers : IDisposable
     }
     string Token(string key)
     {
+        if(key=="bgm"&&UsingMirror)throw new ProviderException(BangumiNetwork.Paused);
         var status=Connection(key);
         if(status.Saved&&!status.Usable)throw new ProviderException(status.Message,401);
         var t=secrets.Get(key);
@@ -177,7 +206,7 @@ public sealed partial class Providers : IDisposable
             Total=Math.Max(0,o.I("eps")),ProvisionalTotal=o.I("eps")<=0,Rating=Score(o.At("rating").D("score"))??Score(o.D("score")),
             Tags=string.Join(" · ",o.At("tags").Items().Select(t=>t.S("name")).Where(t=>t.Length>0).Take(6)) };
         m.SearchNames=BangumiNames(o,m.Id);
-        var images=o.At("images");AddPicture(m,"poster",images.S("large",images.S("common",images.S("medium"))));
+        var images=o.At("images");AddPicture(m,"poster",BangumiNetwork.Cover(images.S("large",images.S("common",images.S("medium")))));
         m.Credits=string.Join("  /  ",o.At("infobox").Items().Where(a=>a.S("key") is "导演" or "动画制作" or "原作")
             .Where(d=>d.S("value")!="").Select(a=>a.S("key")+" "+a.S("value")).Take(3));
         return m;

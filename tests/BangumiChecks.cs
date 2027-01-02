@@ -283,8 +283,10 @@ public static partial class Checks
             // Exercise discovery through the same saved catalogue used by the UI.
             using var listings=new Providers(keys,new MonthHttp());
             var discovery=new Catalog(store,listings,images,keys);
-            await discovery.Premieres(2026,1,false,ct);
+            var firstBatch=await discovery.Premieres(2026,1,false,ct);
+            await discovery.Premieres(2026,1,false,ct,offset:firstBatch.NextOffset);
             var wish=await c.AddPremiere(2026,1,840001,ct);
+            Ok(Preferences().ConfirmPublicWish,"unchecked public wish keeps confirmation enabled");
             var writes=server.Writes.Count;
             Ok(wish.Created&&WorkById(wish.Id).PendingBangumi is {Status:1,Private:false,CreateOnly:true},
                 "new discovery wish follows public preference");
@@ -301,6 +303,29 @@ public static partial class Checks
             await Flush(prior.Id);
             Ok(WorkById(prior.Id).Private&&server.Data[840005].Private,"existing private wish remains private");
             Eq(server.Writes.Count,writes+1,"no duplicate or retrospective timeline submission");
+            // A download can arrive after the public wish was already synced.
+            // Dismissing the single-title prompt must not suppress later status updates.
+            await Command("settings",new{confirmPublicWish=false});
+            var download=Fixture("wish-download/Letters of Dawn - 01.mkv");
+            var wishFolder=new MediaRoot{Kind=Media.Anime,Path=Path.GetDirectoryName(download)!};
+            Eq(c.Scan(new[]{wishFolder},ct).Created,0,"late download attaches to the synced work");
+            Ok(WorkById(wish.Id) is {Status:1,PendingBangumi:null,Files.Count:1},"download alone keeps the wish");
+            var clock=new ViewingClock();
+            ViewingResult RecordTrial()=>store.Change(db=>{
+                var work=db.Get(wish.Id);
+                return Viewing.Record(db,work,work.Files.Single(),clock.Take(),DateTimeOffset.Now);
+            });
+            for(int t=0;t<=600_000;t+=500)clock.Observe(new(t,t,1_440_000,true));
+            Ok(!RecordTrial().Promoted&&WorkById(wish.Id).Status==1&&WorkById(wish.Id).PendingBangumi==null,
+                "ten minutes exactly does not send an update");
+            clock.Observe(new(600_500,600_500,1_440_000,true));
+            Ok(RecordTrial().Promoted&&WorkById(wish.Id).PendingBangumi is {Status:3,Subject:840001,CreateOnly:false},
+                "one more playback sample queues watching on the same subject");
+            Eq((await Flush(wish.Id)).Written,1,"submit watching once");
+            Ok(server.Data[840001].Status==3&&server.Writes.Last() is {Id:840001,Method:"PATCH"}&&
+                server.Writes.Count==writes+2&&WorkById(wish.Id) is {Status:3,PendingBangumi:null},
+                "same public wish becomes watching without another collection");
+            await Command("settings",new{confirmPublicWish=true});
         }
         await Command("status",new{id,status=4});
         await Flush(id);

@@ -106,11 +106,12 @@ public static partial class Checks
         }
         await Cmd("settings",new{homeCoverSize="giant"});
         Eq(store.Read().Settings.HomeCoverSize,"small","ignore unsupported home cover size");
-        var reach=await online.CheckNetwork(ct);
+        var sources=new[]{"bgm","tmdb","maze","kitsu"};
+        var reach=await Task.WhenAll(sources.Select(key=>online.CheckNetwork(key,ct)));
         Ok(reach.All(x=>x.State=="ok")&&reach.Length==4,"public reachability incl. TMDB prompt");
         Eq(online.Connection("tmdb").State,"active","probe does not expire authenticated service");
         server.Fault="network";
-        var partial=await online.CheckNetwork(ct);
+        var partial=await Task.WhenAll(sources.Select(key=>online.CheckNetwork(key,ct)));
         Eq(string.Join(",",partial.Select(x=>x.State)),"offline,busy,restricted,failed","service status distinctions");
         Eq(online.Connection("bgm").State,"active","offline probe does not affect credentials");
         server.Fault="";

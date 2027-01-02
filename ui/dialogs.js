@@ -1,4 +1,4 @@
-import {$,i,esc,act,ico,opts,kinds,providers,pics,kindIcon,showTitle,photo,source,bangumiIdentity} from './views.js';
+import {$,i,esc,act,ico,opts,kinds,providers,pics,kindIcon,showTitle,photo,source,bangumiIdentity,reviewPaused,mirrorDisabled} from './views.js';
 import {searchNames,queryPicker,searchButtons,resourceButton} from './resources.js';
 export const modal=$('#modal');
 const cancel=act('close','取消');
@@ -20,6 +20,19 @@ export function failDialog(text){
 }
 export function ask(title,body,next,extra='',button='确认',danger=false){
  dialog(title,body,cancel+act(next,button,danger?'danger':'primary','',extra),'narrow','confirm')
+}
+export function askPublicWish(p,title,next,extra=''){
+ if(p.bangumiMirror||!p.bangumiSync||p.bangumiPrivate||p.confirmPublicWish===false)return false;
+ dialog('将《'+title+'》加入待看？',
+  '<p>已开启 Bangumi 自动同步，新收藏可能公开可见。已有收藏将保留原有状态。</p>',
+  check('skipPublicWish','下次不再提示')+cancel+act(next,'加入待看','primary','',extra),
+  'narrow public-wish','confirm');
+ modal.querySelector('#skipPublicWish').value=p.bangumiUser||'';
+ return true;
+}
+export function skipWishPromptFor(){
+ const choice=modal.open&&modal.querySelector('#skipPublicWish');
+ return choice?.checked?choice.value:'';
 }
 function chooseTypes(k){
  return `<div class="choose-types">${Object.entries(kinds).map(([key,title])=>act('kind',title,key===k?'active':'',kindIcon(key),`data-kind="${key}"`)).join('')}</div>`;
@@ -136,8 +149,9 @@ export function move(w,f,db){
  ${info('只改变片库内的归属，硬盘里的文件位置保持不变。若目标不存在，可先添加一个待看条目。')}`,
  cancel+act('saveMove','确认调整','primary','',others.length?'':'disabled'),'','move');
 }
-export function more(w){
- const a=(cmd,label,icon)=>act(cmd,label,cmd==='remove'?'danger-text':'',icon);
+export function more(w,s){
+ const a=(cmd,label,icon)=>act(cmd,label,cmd==='remove'?'danger-text':'',icon,
+  reviewPaused(w,s)&&['review','confirm'].includes(cmd)?mirrorDisabled:'');
  dialog('作品选项',`<div class="menu">${a('edit','编辑作品资料','edit')}${a('art','搜索横图和封面','wall')}${a('match','重新匹配作品','link')}
  ${w.sourceId?a('source','在 '+source(w)+' 查看条目','external')+a('refetch','重新获取资料','sync'):''}
  ${w.kind==='anime'&&w.bangumiId&&!w.confirmed?a('confirm','核对 Bangumi 条目','link'):''}${resourceButton()}${a('review','我的评分','star')}${a('remove','从媒体库移除','trash')}</div>`,'','narrow','more');

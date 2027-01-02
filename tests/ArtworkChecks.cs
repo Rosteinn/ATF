@@ -104,7 +104,8 @@ public static partial class Checks
         Task<object?> Cmd(string name,object args)=>c.Execute(name,JsonSerializer.SerializeToElement(args),null,ct);
         Eq(net.Connection("tmdb").State,"none","no credentials");
         Eq(net.Connection("bgm").Saved,false,"empty account");
-        await Cmd("checkConnections",new{});
+        await Cmd("checkConnections",new{provider="tmdb"});
+        await Cmd("checkConnections",new{provider="bgm"});
         Eq(api.Requests.Count,0,"no credentials do not contact providers");
         keys.Set("tmdb","demo-tmdb-secret");
         keys.Set("bgm","demo-bgm-secret");

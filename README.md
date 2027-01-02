@@ -1,6 +1,6 @@
 # ATF · AnimeTvFilm Manager
 
-**制作人员　Rosteinn · Codex**　·　版本 1.0　·　Windows x64
+**制作人员　Rosteinn · Codex**　·　版本 1.1　·　Windows x64
 
 ATF 是一款面向 Windows 的一站式追番工具，集新番发现、追番日历、番剧资源搜索、下载后自动入库与观看进度管理于一体。连接 Bangumi 后，可以同步追番状态，上传自己的评分和短评。除了追番，ATF 也能帮你整理和播放本地电影与电视剧。
 
@@ -10,15 +10,19 @@ ATF 是一款面向 Windows 的一站式追番工具，集新番发现、追番�
 
 ## 开始使用
 
-1. 在 [Releases](https://github.com/Rosteinn/ATF/releases) 下载 **`ATF-v1.0-Setup-x64.exe`**，按中文向导安装。也可以下载 **`ATF-v1.0-win-x64.zip`**，完整解压后运行 `ATF.exe`。
+1. 在 [Releases](https://github.com/Rosteinn/ATF/releases) 下载 **`ATF-v1.1-Setup-x64.exe`**，按中文向导安装。也可以下载 **`ATF-v1.1-win-x64.zip`**，完整解压后运行 `ATF.exe`。
 2. 想找新番，打开「发现」，右键点击海报，在菜单中选「加入待看」。已有视频，打开「设置 → 媒体位置」，按动漫、电视剧或电影添加文件夹。
 3. 本地管理无需登录。需要同步时，在「设置 → 账户与图片来源」连接 Bangumi，选择是否自动同步。
 
-支持 Windows 10 / 11 x64。程序自带 .NET 10，需要 [WebView2 运行时](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/)。播放视频需另装 [PotPlayer](https://potplayer.daum.net/)。1.0 尚未进行代码签名，下载后可用发行页的 `SHA256SUMS.txt` 核对文件。
+支持 Windows 10 / 11 x64。程序自带 .NET 10，需要 [WebView2 运行时](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/)。播放视频需另装 [PotPlayer](https://potplayer.daum.net/)。1.1 尚未进行代码签名，下载后可用发行页的 `SHA256SUMS.txt` 核对文件。
+
+从 1.0 升级时，退出 ATF 并运行一次 1.1 安装包，片库、账号和播放进度会沿用。可在「设置 → 软件更新」手动检查或开启自动更新。开启后每天检查一次正式版，后台下载后在正常退出时安装。
 
 ## 发现新番
 
 按月份挑一季新番，或选择「全年」看一整年的作品。海报左上角标出自己的追番状态，右上角显示 Bangumi 评分。已经加入待看的作品，一眼就能认出来。
+
+在「发现」右上角直接搜索 Bangumi 动画，不受当前月份限制。点开作品后，可在「系列作品」里查看前作和续作。其他页面先搜本地片库，切换到「Bangumi」就能用同一个关键词继续找。
 
 ![发现页按全年热门排列番剧，展示评分、观看状态、开播日期和收藏人数](docs/screenshots/discover.png)
 
@@ -89,7 +93,7 @@ ATF 会记住你看到哪一集、哪一分钟。下次点「继续播放」，�
 
 [从源码构建](GUIDE.md#从源码构建)　·　[运行测试](GUIDE.md#验证)　·　[制作安装包](tools/installer/README.md)　·　[第三方声明](Notices/资料来源.txt)
 
-ATF 的代码和构建脚本采用 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）。对应源码见 `v1.0` 标签或发行页的 `ATF-v1.0-source.zip`。第三方组件、数据、作品海报及标识的权利归各自权利人所有。
+ATF 的代码和构建脚本采用 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）。对应源码见 `v1.1` 标签或发行页的 `ATF-v1.1-source.zip`。第三方组件、数据、作品海报及标识的权利归各自权利人所有。
 
 ## 免责声明
 

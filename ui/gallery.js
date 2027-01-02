@@ -11,7 +11,7 @@ const hint=p=>{
  const w=p.quality?.width||p.width,h=p.quality?.height||p.height;
  return [qualityLabel(p),artName(p.source),scopeLabel(p),p.caption,p.language?.toUpperCase(),w&&h?w+' × '+h:''].filter(Boolean).join(' · ');
 };
-const matching=(g,role=g.role)=>[...g.images.values()].filter(p=>p.role===role&&p.still===(role==='backdrop'&&g.stills));
+const matching=(g,role=g.role,stills=g.stills)=>[...g.images.values()].filter(p=>p.role===role&&p.still===(role==='backdrop'&&stills));
 const fromSource=(g,items)=>items.filter(p=>g.filter==='entry'?p.scope==='entry':!g.filter||artName(p.source)===g.filter);
 const browse=g=>galleryQuality(chooseImages(fromSource(g,matching(g)),g.language,g.hd),g.clean).shown;
 const relevant=g=>browse(g).filter(p=>available(p,g.clean));
@@ -121,7 +121,7 @@ async function fetchPage(g,t,stills=false,initial=false){
   if(initial){
    g.sources=g.bound=page.sources;
    drawLinks(g);
-   if(g.s.db.settings.fetchMetadata){loadSources(g);resolveLinks(g)}
+   if(g.s.db.settings.fetchMetadata)loadSources(g);
   }
  }catch(e){
    if(live(g)&&epoch===g.epoch){report(g,e.message);g.fetched.delete(requestKey)}
@@ -213,10 +213,12 @@ function render(g,animate=false){
  const visual=matching(g,'poster').find(p=>p.source==='bgm'&&p.width&&p.height);
  if(offerBgm)labels.Bangumi='Bangumi';
  const buttons=['backdrop','poster','logo'].map(r=>{
-  const n=galleryQuality(matching(g,r),g.clean).shown.length;
-  return act('artTab',pics[r]+(n?' '+n:''),g.role===r?'active':'','',`data-role="${r}" aria-pressed="${r===g.role}"`);
+  const n=galleryQuality(matching(g,r,false),g.clean).shown.length,active=!g.stills&&g.role===r;
+  return act('artTab',pics[r]+(n?' '+n:''),active?'active':'','',`data-role="${r}" aria-pressed="${active}"`);
  }).join('');
- const tabs=`<div class="segment">${buttons}</div>${g.role==='backdrop'&&g.sources.some(t=>usable(g,t)&&seasonSource(t))?act('stills',g.stills?'返回横图':'分集剧照',g.stills?'primary':'secondary','movie',`title="单独查看分集画面，可能含剧情信息"`):''}
+ const stills=g.stills||g.sources.some(t=>usable(g,t)&&seasonSource(t))?
+  act('stills','分集剧照',g.stills?'active':'','',`aria-pressed="${g.stills}" title="单独查看分集画面，可能含剧情信息"`):'';
+ const tabs=`<div class="segment" role="group" aria-label="图片类型">${buttons}${stills}</div>
  <div class="spacer"></div><div class="art-filters">
   ${offerBgm||Object.keys(labels).length>1?`<select id="artFilter" aria-label="筛选来源">${opts({'':'全部来源',...(entryFilter?{entry:'仅本条目'}:{}),...labels},g.filter)}</select>`:''}
  ${languages.length?`<select id="artLanguage" aria-label="图片语言" title="按来源的语言标签筛选。未标语言的图片也可能有文字。">${opts({'':'全部语言',...Object.fromEntries(languages)},g.language)}</select>`:''}
@@ -455,7 +457,9 @@ export async function galleryAction(a,el,change){
  switch(a){
   case 'artTab':g.role=role;clearFilters(g);g.filter=el.dataset.source||'';g.stills=false;if(g.s.db.settings.fetchMetadata||g.searched)loadSources(g);break;
   case 'revealArt':g.revealed=true;break;
-  case 'stills':g.stills=!g.stills;g.revealed=false;clearFilters(g);loadSources(g);break;
+  case 'stills':
+   if(g.stills)return;
+   g.role='backdrop';g.stills=true;g.revealed=false;clearFilters(g);loadSources(g);break;
   case 'artPrev':g.page--;break;
   case 'artNext':g.page++;break;
   case 'preview':return preview(g,relevant(g).find(p=>p.uid===Number(value)));
@@ -468,7 +472,10 @@ export async function galleryAction(a,el,change){
   case 'applyArtwork':
    if(!g.selection||el.disabled)return;
    return change('selectArtwork',{id:g.w.id,role:g.role,ticket:g.selection.ticket,index:g.selection.index,focus:g.role==='backdrop'?g.focus:null},pics[g.role]+'已保存并锁定。');
-  case 'artLinks':g.showLinks=!g.showLinks;drawLinks(g);status(g);return;
+  case 'artLinks':
+    g.showLinks=!g.showLinks;drawLinks(g);status(g);
+    if(g.showLinks&&!g.names)return resolveLinks(g);
+    return;
   case 'artResolve':
     if(g.searched){reset(g);g.images.clear();g.searched='';g.sources=g.bound}
     return resolveLinks(g,true);
@@ -496,7 +503,7 @@ export async function galleryAction(a,el,change){
     for(const p of matching(g))if(p.quality?.state==='unknown'){p.quality=null;retry=true}
     if(retry)render(g);
     if(!g.sources.some(t=>usable(g,t))&&!g.w.bangumiId)return find(g);
-    loadSources(g);if(!g.searched)resolveLinks(g,true);break;
+    loadSources(g);break;
   }
   case 'artOriginal':
     reset(g);g.images.clear();g.searched='';g.sources=[];fetchPage(g,{source:'library',sourceId:0,season:g.w.season},false,true);break;

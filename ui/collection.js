@@ -1,4 +1,4 @@
-import {act,esc,i,ico,kinds,opts,poster,local,showTitle,sortLibrary} from './views.js';
+import {act,esc,i,ico,kinds,opts,poster,local,showTitle,sortLibrary,yearOptions} from './views.js';
 import {timecode,canResume} from './viewing.js';
 
 export function wall(s){
@@ -93,7 +93,7 @@ export function annual(s){
     <small>${kinds[kind]}</small><span>${duration(total)}</span>${w?i('arrow'):''}</button>`;
  }).join('');
  return `<div class="page annual">
- <div class="annual-controls"><select id="annualYear" aria-label="统计年份">${years.map(y=>`<option value="${y}" ${y===year?'selected':''}>${y} 年</option>`).join('')}</select>
+ <div class="annual-controls"><select id="annualYear" aria-label="统计年份">${yearOptions(years,year,current)}</select>
  <div class="segment">${act('selectMonth','全年',!month?'active':'','','data-value="0"')}${month?act('selectMonth',label,'active','',`data-value="${month}"`):''}</div>
  <span class="spacer"></span><small>按本地日期统计 · 仅计入实际播放时间</small></div>
  <div class="summary-values">${stats}</div>

@@ -10,6 +10,8 @@ export function enableCaptionBack(enabled){
  bridge?.postMessage({cmd:'captionBack',args:{enabled}});
 }
 bridge?.addEventListener('message',({data})=>{
+  if(data.bangumiInterruption){window.dispatchEvent(new CustomEvent('bangumiInterruption',{detail:data.bangumiInterruption}));return}
+  if(data.appUpdate){window.dispatchEvent(new CustomEvent('appUpdate',{detail:data.appUpdate}));return}
   if(data.folderUpdated){window.dispatchEvent(new CustomEvent('folderUpdated',{detail:data}));return}
   if(data.viewing||data.playbackStopped||data.returned){
     window.dispatchEvent(new CustomEvent('playback',{detail:data}));return;

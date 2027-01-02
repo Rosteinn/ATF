@@ -6,7 +6,7 @@ namespace ATF;
 
 public sealed record Premiere(Meta Subject,string Thumbnail,int Season,int? Wishes,int? Watching,long? Heat);
 public sealed record PremiereMonth(int Year,int Month,DateTimeOffset Updated,List<Premiere> Items,
-    bool Complete=true,string Warning="",bool Cached=false);
+    bool Complete=true,string Warning="",bool Cached=false,int NextOffset=0,int Total=0);
 public sealed record PremiereAdded(string Id,bool Created);
 
 public sealed partial class Providers
@@ -49,20 +49,22 @@ public sealed partial class Providers
         if(row!=null)foreach(var value in row.Titles)Add(value,"alias");
         return results;
     }
-    static Premiere? ParsePremiere(JsonElement row,int year,int month)
+    static Premiere? ParsePremiere(JsonElement row,int? year=null,int month=0)
     {
         if(row.I("type")!=2||row.B("nsfw")||row.L("id") is <=0 or >9007199254740991)return null;
         var meta=BgmMeta(row);
         if(meta.Title.Length==0)return null;
-        // Bangumi also lists announcements with a month but no exact date. Never assume day 1.
-        if(meta.Premiere is {} date&&(date.Year!=year||month!=0&&date.Month!=month))return null;
-        if(meta.Year!=null&&meta.Year!=year)return null;
-        var raw=row.S("date");
-        if(month!=0&&meta.Premiere==null&&raw.Length>=7&&DateTime.TryParseExact(raw[..7],"yyyy-MM",
-           CultureInfo.InvariantCulture,DateTimeStyles.None,out var target)&&target.Month!=month)return null;
-        meta.Year=year;
+        // Only a dated catalogue can supply a missing year. Keyword searches span all seasons.
+        if(year!=null){
+            if(meta.Premiere is {} date&&(date.Year!=year||month!=0&&date.Month!=month))return null;
+            if(meta.Year!=null&&meta.Year!=year)return null;
+            var raw=row.S("date");
+            if(month!=0&&meta.Premiere==null&&raw.Length>=7&&DateTime.TryParseExact(raw[..7],"yyyy-MM",
+               CultureInfo.InvariantCulture,DateTimeStyles.None,out var target)&&target.Month!=month)return null;
+            meta.Year=year;
+        }
         var image=row.At("images");
-        string thumbnail=image.S("common",image.S("medium",meta.Poster));
+        string thumbnail=BangumiNetwork.Cover(image.S("common",image.S("medium",meta.Poster)));
         if(!ImageCache.Trusted(thumbnail))thumbnail=meta.Poster;
         var counts=row.At("collection");
         int? Count(string name){
@@ -74,59 +76,36 @@ public sealed partial class Providers
         int season=Math.Clamp(MediaNames.SeasonFromTitle(meta.Title+" "+meta.Original),1,99);
         return new(meta,thumbnail,season,wishes,watching,heat);
     }
-    internal async Task<PremiereMonth> FetchPremieres(int year,int month,CancellationToken ct,Action<List<Premiere>,int,int>? loaded=null)
+    // Fetch one batch per user action. Offsets refer to the raw response, before
+    // removing hidden, duplicate or out-of-period subjects.
+    internal async Task<PremiereMonth> FetchPremieres(int year,int month,int offset,CancellationToken ct)
     {
+        const int limit=100;
+        var period=month==0?"":FormattableString.Invariant($"&month={month}");
+        var url=FormattableString.Invariant($"{Bangumi}subjects?type=2&year={year}{period}&limit={limit}&offset={offset}&sort=date");
+        var result=await Request(url,ct);
+        var data=result.At("data");
+        int total=result.I("total",-1);
+        if(data.ValueKind!=JsonValueKind.Array||total<0||result.I("offset",offset)!=offset||data.GetArrayLength()>limit)
+            throw new ProviderException("Bangumi 返回的新番列表不完整。");
+        int next=offset+data.GetArrayLength();
+        if(next<total&&(next==offset||next>=(month==0?6000:2000)))
+            throw new ProviderException("新番目录暂时无法继续加载。");
         var items=new List<Premiere>();
         var seen=new HashSet<long>();
-        int offset=0;
-        // Zero selects the annual catalogue. Omit the month parameter so it also
-        // includes releases with a year but no exact air date. Never send month=0.
-        var period=month==0?"":FormattableString.Invariant($"&month={month}");
-        // Year queries can span many pages. Overlap at most two more public
-        // reads, subject to the usual provider limiter. Consume in offset order,
-        // abandoning lookahead on a short page, cancellation or provider error.
-        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pending=new Dictionary<int,Task<JsonElement>>();
-        Task<JsonElement> Read(int at)=>Request(FormattableString.Invariant($"{Bangumi}subjects?type=2&year={year}{period}&limit=100&offset={at}&sort=date"),stop.Token);
-        try{
-            for(int page=0;page<(month==0?60:20);page++){
-                var result=await (pending.Remove(offset,out var fetching)?fetching:Read(offset));
-                int total=result.I("total",-1);
-                if(result.At("data").ValueKind!=JsonValueKind.Array||total<0||result.I("offset",offset)!=offset)
-                    throw new ProviderException("Bangumi 返回的新番列表不完整。");
-                int count=0,unique=0;
-                foreach(var row in result.At("data").Items()){
-                    ct.ThrowIfCancellationRequested();
-                    count++;
-                    if(row.L("id")<=0||!seen.Add(row.L("id")))continue;
-                    unique++;
-                    if(ParsePremiere(row,year,month) is {} item)items.Add(item);
-                }
-                offset+=count;
-                if(count>0&&unique==0)throw new ProviderException("新番分页内容重复，稍后可以再试。");
-                if(offset>=total)return new(year,month,DateTimeOffset.UtcNow,items);
-                if(count==0)break;
-                if(month==0){
-                    loaded?.Invoke(items,offset,total);
-                    if(count==100)for(int at=offset;at<total&&at<offset+300&&pending.Count<3;at+=100)
-                        if(!pending.ContainsKey(at))pending[at]=Read(at);
-                }
-            }
-            throw new ProviderException("新番目录没有全部加载。");
-        }catch(ProviderException ex)when(items.Count>0&&!ct.IsCancellationRequested){
-            return new(year,month,DateTimeOffset.UtcNow,items,false,ex.Message);
-        }finally{
-            stop.Cancel();
-            foreach(var task in pending.Values){
-                try{await task;}catch(Exception e)when(e is OperationCanceledException or ProviderException){}
-            }
+        foreach(var row in data.Items()){
+            ct.ThrowIfCancellationRequested();
+            if(row.L("id")>0&&seen.Add(row.L("id"))&&ParsePremiere(row,year,month) is {} item)items.Add(item);
         }
+        return new(year,month,DateTimeOffset.UtcNow,items,Complete:next>=total,NextOffset:next>=total?0:next,Total:total);
     }
 }
 
 public sealed partial class LibraryStore
 {
     // Public, expendable cache. It is neither a watchlist nor part of a personal backup.
+    // Negative cache keys are reserved for public mirror data. Existing official entries
+    // retain their original keys and both sources share the same twelve-entry limit.
     internal PremiereMonth? ReadPremieres(int period)
     {
         lock(gate){
@@ -136,12 +115,12 @@ public sealed partial class LibraryStore
             if(cmd.ExecuteScalar() is not string data)return null;
             try{
                 var value=Json.Read<PremiereMonth>(data);
-                return value.Year==period/100&&value.Month==period%100&&value.Complete&&value.Items!=null
+                return value.Year==Math.Abs(period)/100&&value.Month==Math.Abs(period)%100&&value.Complete&&value.Items!=null
                     &&value.Items.All(x=>x?.Subject is {Id:>0,Source:"bgm"}&&x.Season is >=1 and <=99)?value:null;
             }catch(Exception ex)when(ex is JsonException or InvalidDataException){return null;}
         }
     }
-    internal void SavePremieres(PremiereMonth page)
+    internal void SavePremieres(PremiereMonth page,bool mirror=false)
     {
         lock(gate){
             using var tx=connection.BeginTransaction();
@@ -150,7 +129,7 @@ public sealed partial class LibraryStore
             cmd.CommandText=@"INSERT OR REPLACE INTO premieres(period,updated,body) VALUES ($period,$updated,$body);
                 DELETE FROM premieres WHERE period IN
                     (SELECT period FROM premieres ORDER BY updated DESC, period DESC LIMIT -1 OFFSET 12)";
-            cmd.Parameters.AddWithValue("$period",page.Year*100+page.Month);
+            cmd.Parameters.AddWithValue("$period",(page.Year*100+page.Month)*(mirror?-1:1));
             cmd.Parameters.AddWithValue("$updated",page.Updated.UtcTicks);
             cmd.Parameters.AddWithValue("$body",Json.Write(page));
             cmd.ExecuteNonQuery();
@@ -175,79 +154,96 @@ public sealed partial class Catalog
         if(openMonths.Count>=12)openMonths.Remove(openMonths.MinBy(k=>k.Value.Updated).Key);
         openMonths[period]=page;
     }
-    public async Task<PremiereMonth> Premieres(int year,int month,bool force,CancellationToken ct,IProgress<ProgressEvent>? progress=null)
+    public async Task<PremiereMonth> Premieres(int year,int month,bool force,CancellationToken ct,
+        IProgress<ProgressEvent>? progress=null,int offset=0)
     {
-        int period=Period(year,month);
+        var route=Online.Network.Current;
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,route.Changed);
+        ct=linked.Token;
+        int period=Period(year,month)*(route.Mirror?-1:1);
         await premiereGate.WaitAsync(ct);
         try{
             var saved=openMonths.GetValueOrDefault(period)??Store.ReadPremieres(period);
-            if(saved!=null&&saved.Complete&&!force){
+            if(offset!=0&&(offset<0||force||saved==null||saved.Complete||saved.NextOffset!=offset))
+                throw new ArgumentException("新番列表已更新，请刷新后重试。");
+            if(offset==0&&saved!=null&&!force){
                 var age=DateTimeOffset.UtcNow-saved.Updated;
-                if(age>=TimeSpan.Zero&&age<TimeSpan.FromHours(saved.Items.Count==0?1:6))
+                if(age>=TimeSpan.Zero&&age<TimeSpan.FromHours(saved.Items.Count==0?1:6)){
+                    RememberMonth(period,saved);
                     return saved with{Cached=true};
-            }
-            PremiereMonth page;
-            bool previewed=false;
-            if(month==0&&saved?.Complete==true){
-                progress?.Report(new ProgressEvent("catalogue",0,0,""){Preview=saved with{Cached=true}});
-                previewed=true;
-            }
-            void Loaded(List<Premiere> items,int current,int total){
-                PremiereMonth? first=null;
-                if(!previewed&&items.Count>0){
-                    // Only the initial slice is displayed before the global
-                    // ranking is ready. It remains valid for opening or adding
-                    // a preview if navigation cancels the remaining downloads.
-                    first=new(year,month,DateTimeOffset.UtcNow,items.ToList(),Complete:false);
-                    RememberMonth(period,first);
-                    previewed=true;
                 }
-                progress?.Report(new ProgressEvent("catalogue",current,total,""){Preview=first});
             }
-            try{page=await Online.FetchPremieres(year,month,ct,Loaded);}
-            catch(ProviderException ex)when(saved!=null&&!ct.IsCancellationRequested){
+            if(offset==0&&month==0&&saved?.Complete==true)
+                progress?.Report(new ProgressEvent("catalogue",0,0,""){Preview=saved with{Cached=true}});
+            PremiereMonth batch;
+            try{batch=await Online.FetchPremieres(year,month,offset,ct);}
+            catch(ProviderException ex)when(offset==0&&saved!=null&&!ct.IsCancellationRequested){
                 return saved with{Cached=true,Warning=ex.Message};
             }
             ct.ThrowIfCancellationRequested();
-            if(!page.Complete&&saved?.Complete==true&&saved.Items.Count!=0)
-                return saved with{Cached=true,Warning=page.Warning};
+            // Only send the new rows over the bridge. Keep the whole prefix for
+            // opening details, adding earlier entries and caching the final page.
+            var page=batch;
+            if(offset>0){
+                var known=saved!.Items.Select(x=>x.Subject.Id).ToHashSet();
+                var additions=batch.Items.Where(x=>!known.Contains(x.Subject.Id)).ToList();
+                if(batch.Items.Count>0&&additions.Count==0)
+                    throw new ProviderException("新番分页内容重复，稍后可以再试。");
+                batch=batch with{Items=additions};
+                page=batch with{Items=saved.Items.Concat(additions).ToList()};
+            }
             if(page.Complete){
-                try{Store.SavePremieres(page);}
-                catch(SqliteException){page=page with{Warning="本次结果未能写入本地缓存。"};}
+                try{Store.SavePremieres(page,route.Mirror);}
+                catch(SqliteException){batch=batch with{Warning="本次结果未能写入本地缓存。"};}
             }
             RememberMonth(period,page);
-            return page;
+            return batch;
         }finally{premiereGate.Release();}
     }
-    public async Task<PremiereAdded> AddPremiere(int year,int month,long subjectId,CancellationToken ct)
+    // Both discovery previews and deliberate additions must refer to a real catalogue entry.
+    // Hold the catalogue lock only for lookup, never while following links to other seasons.
+    async Task<Premiere> KnownPremiere(int year,int month,long subjectId,CancellationToken ct,bool fromSearch=false)
     {
-        int period=Period(year,month);
+        ct.ThrowIfCancellationRequested();
+        if(fromSearch)return KnownSearchResult(subjectId);
+        int period=Period(year,month)*(Online.UsingMirror?-1:1);
         await premiereGate.WaitAsync(ct);
         try{
-            // The UI may request a known subject ID. It cannot supply replacement metadata or URLs.
-            var page=openMonths.GetValueOrDefault(period)??Store.ReadPremieres(period);
-            var entry=page?.Items.Find(x=>x.Subject.Id==subjectId)
-                ??throw new ArgumentException("新番列表已更新，请刷新后再添加。");
-            var meta=entry.Subject;
-            ct.ThrowIfCancellationRequested();
-            return Store.Change(db=>{
-                var existing=db.Works.Find(w=>w.Kind==Media.Anime&&(w.BangumiId==subjectId||
-                    (w.Source=="bgm"&&w.SourceId==subjectId)));
-                if(existing!=null){
-                    if(existing.Status!=0)return new PremiereAdded(existing.Id,false);
-                    // Reuse the local record and protect any existing remote collection.
-                    SetStatus(db,existing,1,createOnly:true);
-                    return new PremiereAdded(existing.Id,true);
-                }
-                var work=new Work{Kind=Media.Anime,Season=entry.Season,Manual=true,Status=1,
-                    Key="premiere:"+subjectId,Query=meta.Original==""?meta.Title:meta.Original};
-                Apply(work,meta,true);
-                // The catalogue endpoint has subject metadata but no episode list.
-                work.Fetched=null;work.LastAttempt=null;
-                db.Works.Add(work);
-                QueueNewAnime(db,work);
-                return new PremiereAdded(work.Id,true);
-            });
+            if(!openMonths.TryGetValue(period,out var page)){
+                page=Store.ReadPremieres(period);
+                if(page!=null)RememberMonth(period,page);
+            }
+            // The user may have switched while a preview was already open. Keep that
+            // in-session public card usable without mixing the two sources' page offsets.
+            return page?.Items.Find(x=>x.Subject.Id==subjectId)
+                ??openMonths.GetValueOrDefault(-period)?.Items.Find(x=>x.Subject.Id==subjectId)
+                ??throw new ArgumentException("新番列表已更新，请刷新后重试。");
         }finally{premiereGate.Release();}
+    }
+    public async Task<PremiereAdded> AddPremiere(int year,int month,long subjectId,CancellationToken ct,
+        bool fromSearch=false,string skipWishPromptFor="")
+    {
+        var entry=await KnownPremiere(year,month,subjectId,ct,fromSearch);
+        var meta=entry.Subject;
+        ct.ThrowIfCancellationRequested();
+        return Store.Change(db=>{
+            var existing=db.Works.Find(w=>w.Kind==Media.Anime&&(w.BangumiId==subjectId||
+                (w.Source=="bgm"&&w.SourceId==subjectId)));
+            if(existing!=null&&existing.Status!=0)return new PremiereAdded(existing.Id,false);
+            RememberPublicWishChoice(db.Settings,skipWishPromptFor);
+            if(existing!=null){
+                // Reuse the local record and protect any existing remote collection.
+                SetStatus(db,existing,1,createOnly:true);
+                return new PremiereAdded(existing.Id,true);
+            }
+            var work=new Work{Kind=Media.Anime,Season=entry.Season,Manual=true,Status=1,
+                Key="premiere:"+subjectId,Query=meta.Original==""?meta.Title:meta.Original};
+            Apply(work,meta,true);
+            // The catalogue endpoint has subject metadata but no episode list.
+            work.Fetched=null;work.LastAttempt=null;
+            db.Works.Add(work);
+            QueueNewAnime(db,work);
+            return new PremiereAdded(work.Id,true);
+        });
     }
 }

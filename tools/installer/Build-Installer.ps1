@@ -96,5 +96,9 @@ $setup = Join-Path $dest $exeName
 if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Missing installer' }
 $installerHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 "$installerHash  $exeName" | Set-Content -LiteralPath (Join-Path $dest 'setup.sha256') -Encoding Ascii
+# The updater checks both the published manifest and the GitHub asset digest.
+# Only carry forward the ZIP we verified above. Never reuse an old setup hash.
+@("$digest  $name", "$installerHash  $exeName") |
+    Set-Content -LiteralPath (Join-Path $dest 'SHA256SUMS.txt') -Encoding Ascii
 Write-Output "Built $setup"
 Write-Output "SHA-256 $installerHash"

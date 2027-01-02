@@ -47,6 +47,7 @@ export function resourceButton(command='resource'){
 export function queryPicker(names){
  if(names.choices.length<=1)return '';
  return `<label class="field"><span>选择片名</span><select id="queryName" aria-label="选择片名">
+  <button type="button"><selectedcontent></selectedcontent></button>
   <option value="">自动选名</option>${names.choices.map(option).join('')}
  </select></label>`;
 }

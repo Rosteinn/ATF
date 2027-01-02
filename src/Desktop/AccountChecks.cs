@@ -105,7 +105,7 @@ internal sealed partial class MainForm
         const string closed="!document.querySelector('#modal').open";
         const string chosen="document.querySelectorAll('#submitVisibility input:checked').length===1";
         const string decide="[data-act=confirmReviewAction]";
-        const string yellow="getComputedStyle(document.querySelector('.detail-actions [data-act=review] svg')).fill==='rgb(255, 189, 24)'";
+        const string yellow="getComputedStyle(document.querySelector('.detail-actions [data-act=review] svg')).fill===(matchMedia('(prefers-color-scheme:dark)').matches?'rgb(255, 189, 24)':'rgb(229, 147, 9)')";
         const string hollow="getComputedStyle(document.querySelector('.detail-actions [data-act=review] svg')).fill==='none'";
         async Task Edit(int status,int score,string comment){
             await click(".stars [data-value='"+score+"']");

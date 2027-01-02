@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import {annualModel,annual,wall,duration} from '../ui/collection.js';
-import {home} from '../ui/views.js';
+import {home,statusOptions,statuses} from '../ui/views.js';
 import {hideBackdrop,protect} from '../ui/spoilers.js';
 import {settings,sessionText} from '../ui/settings.js';
+assert.equal(statuses[2],'已看完');
+assert.equal(statuses[3],'正在看');
+for(const n of [0,1,3,2,4,5]){
+ const rows=[...statusOptions(n).matchAll(/<option value="(\d)"( selected)?>([^<]+)<\/option>/g)];
+ assert.deepEqual(rows.map(m=>m[3]),['无状态','待看','正在看','已看完','搁置','弃看']);
+ assert.deepEqual(rows.map(m=>Number(m[1])),[0,1,3,2,4,5]);
+ assert.deepEqual(rows.filter(m=>m[2]).map(m=>m[3]),[statuses[n]]);
+}
 const account=(saved,display,key='bgm')=>sessionText({
  db:{settings:{bangumiUser:'demo',bangumiDisplay:display}},
  accounts:{[key]:{saved,state:saved?'active':'none',message:'验证通过'}}
@@ -25,6 +33,16 @@ const db={works:[anime,movie],settings:{spoilerGuard:true,showSpotlight:true},vi
 const s={db,year:2026};
 const normal={db:{...db,settings:{showSpotlight:true}}};
 const settingsPage=p=>settings({db:{...db,settings:p,excluded:[],roots:[]},indexSize:5});
+for(const bangumiMirror of [false,true]){
+ const html=settingsPage({bangumiMirror});
+ assert.match(html,/class="page settings">\s*<div class="setting-title setting-tools" id="networkHeading">/);
+ assert.match(html,/网络设置<\/h2><button[^>]*data-act="network"[^>]*>.*?网络检测<\/button>/);
+ assert.equal((html.match(/id="networkHeading"/g)||[]).length,1);
+ assert.equal((html.match(/data-act="mirrorNetwork"/g)||[]).length,1);
+ assert.match(html,/class="setting-row mirror-note"[\s\S]*?data-act="mirrorNetwork"[^>]*>.*?镜像检测<\/button>/);
+ assert.ok(html.indexOf('class="setting-row network-source"')<html.indexOf('媒体位置'));
+ assert.match(html,/媒体位置<\/h2>.*?data-act="scan"/);
+}
 const off=settingsPage({}),on=settingsPage({spoilerGuard:true});
 assert.equal(off.match(/data-pref="spoilerGuard"/g)?.length,1);
 assert.ok(off.indexOf('防剧透模式')<off.indexOf('媒体位置'));
@@ -70,9 +88,12 @@ assert.equal((day.match(/class="time-row"/g)||[]).length,2);
 assert.ok(!day.includes('Removed'));
 assert.ok(day.includes('data-value="2026-02-01" tabindex="0" aria-pressed="true"'));
 const leap=annual({db:{...db,viewing:[{...db.viewing[1],day:'2012-02-29'}]},year:2012});
+const yearOptions=[...leap.matchAll(/<option value="(\d+)"([^>]*)>([^<]*)<\/option>/g)];
+assert.deepEqual(yearOptions.filter(([,,attr])=>attr.includes('aria-current="date"')).map(([,n])=>n),[String(new Date().getFullYear())]);
+assert.deepEqual(yearOptions.filter(([,,attr])=>attr.includes('selected')).map(([,n,,text])=>[n,text]),[['2012','2012 年']]);
 assert.equal((leap.match(/class="heat-cell/g)||[]).length,366);
 assert.ok(leap.includes('--weeks:54'));
 assert.ok(!wall(s).includes('No local file'));
 assert.match(wall(s),/data-open="one"/);
 assert.ok(!wall({...s,wallKind:'movie'}).includes('data-open="one"'));
-console.log('PASS · 49 account, spoiler, settings, wall, annual, monthly and daily checks');
+console.log('PASS · account, spoiler, settings, network, wall, annual, monthly and daily checks');

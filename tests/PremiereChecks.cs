@@ -19,12 +19,29 @@ public static partial class Checks
         {
             Calls++;
             var uri=request.RequestUri!;
-            if(request.Method!=HttpMethod.Get||request.Headers.Authorization!=null||uri.Host!="api.bgm.tv"||
-               uri.AbsolutePath!="/v0/subjects"||!uri.Query.Contains("type=2&year=2026&")||uri.Query.Contains("month=0")||!uri.Query.Contains("&sort=date"))
+            if(request.Method!=HttpMethod.Get||request.Headers.Authorization!=null||uri.Host!="api.bgm.tv")
+                throw new InvalidOperationException("Discovery must only use public reads");
+            if(Mode=="offline")throw new HttpRequestException();
+            if(uri.AbsolutePath.StartsWith("/v0/subjects/",StringComparison.Ordinal)){
+                object Link(int id,string relation,int type=2,bool nsfw=false)=>new{id,type,nsfw,relation,name="动画 "+id};
+                object value=uri.AbsolutePath switch{
+                    "/v0/subjects/840005/subjects"=>new[]{Link(840001,"前传"),Link(840003,"原作",1),Link(840004,"外传",nsfw:true)},
+                    "/v0/subjects/840001/subjects"=>new[]{Link(840005,"续集"),Link(830001,"前传")},
+                    "/v0/subjects/830001/subjects"=>new[]{Link(840001,"续集")},
+                    "/v0/subjects/840002/subjects"=>Array.Empty<object>(),
+                    "/v0/subjects/840001"=>new{id=840001,type=2,name="系列原名",name_cn="晨光来信",summary="前作简介",eps=12},
+                    _=>throw new InvalidOperationException("Unexpected series request")
+                };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){
+                    Content=new StringContent(Json.Write(value),Encoding.UTF8,"application/json")});
+            }
+            if(uri.AbsolutePath!="/v0/subjects"||!uri.Query.Contains("type=2&year=2026&")||uri.Query.Contains("month=0")||!uri.Query.Contains("&sort=date"))
                 throw new InvalidOperationException("Unexpected request for a public month");
             var q=System.Web.HttpUtility.ParseQueryString(uri.Query);
+            if(q["limit"]!="100")throw new InvalidOperationException("Expected a single 100-subject page");
             int offset=int.Parse(q["offset"]!),month=int.Parse(q["month"]??"0");
-            if(Mode=="offline"||offset>0&&Mode=="partial")throw new HttpRequestException();
+            if(offset>0&&Mode=="partial")throw new HttpRequestException();
+            if(offset>0&&Mode=="limited")return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
             string prefix="2026-"+(month==0?"01":month.ToString("00"));
             object Show(int id,string title,string? date,int type=2,bool nsfw=false,int wish=40)=>new{
                 id,type,nsfw,name=id==840001?"あさの手紙":"原名 "+id,name_cn=title,date,
@@ -73,10 +90,15 @@ public static partial class Checks
         await Fails<OperationCanceledException>(catalog.Premieres(2026,2,false,new CancellationToken(true)),"cancellation");
         Eq(http.Calls,0,"no unwanted traffic");
         var months=await Task.WhenAll(Enumerable.Range(0,3).Select(_=>catalog.Premieres(2026,1,false,ct)));
-        Eq(http.Calls,2,"read all pages only once");var page=months[0];
+        Eq(http.Calls,1,"opening a catalogue requests exactly one batch, even with concurrent viewers");
+        Ok(months.All(m=>!m.Complete&&m.NextOffset==4&&m.Total==8&&m.Items.Count==2),"raw offset survives filtering");
+        var later=await catalog.Premieres(2026,1,false,ct,offset:4);
+        Ok(later.Complete&&later.NextOffset==0&&later.Items.Count==2,"only the two new subjects cross the bridge");
+        var page=await catalog.Premieres(2026,1,false,ct);
+        Eq(http.Calls,2,"reopening completed month reads its cache");
         Eq(page.Items.Count,4,"exclude duplicates, adult, date mismatch and books");
         Eq(db.Read().Works.Count,0,"browsing does not collect");
-        Ok(page.Complete&&page.Warning==""&&!page.Cached,"initial month");
+        Ok(page.Complete&&page.Warning==""&&page.Cached,"cached month");
         var first=page.Items[0];
         Eq(first.Heat,506L,"popularity is all five collection states");
         Eq(first.Wishes,40,"wish count");Eq(first.Watching,300,"watch count");
@@ -96,6 +118,34 @@ public static partial class Checks
         Ok(AnimeIndex.Get(240386)!.English.Contains("VINLAND SAGA"),"offline index language label");
         await Fails<ArgumentException>(catalog.AddPremiere(2026,1,840003,ct),"cannot invent members");
         await Fails<ArgumentException>(catalog.AddPremiere(2026,2,840001,ct),"cannot substitute another month");
+        Task<object?> FromDiscovery(string command,object args,Catalog? client=null)=>
+            (client??catalog).Execute(command,JsonSerializer.SerializeToElement(args),null,ct);
+        var origin=new{year=2026,month=1,subjectId=840005,online=true};
+        var firstHop=new{year=2026,month=1,subjectId=840005,online=true,initial=true};
+        var unrelated=new{year=2026,month=1,subjectId=840005,key="bgm-840002"};
+        int start=http.Calls;
+        await Fails<ArgumentException>(FromDiscovery("series",new{year=2026,month=1,subjectId=840003,online=true}),"no invented series");
+        await Fails<ArgumentException>(FromDiscovery("series",new{year=2026,month=2,subjectId=840005,online=true}),"must use the known period");
+        var cold=(SeriesPage)(await FromDiscovery("series",new{year=2026,month=1,subjectId=840005,online=false}))!;
+        Ok(cold.More&&cold.Members.Single().Title=="晨光来信 第二季"&&http.Calls==start,"cache-only lookup without traffic");
+        var direct=(SeriesPage)(await FromDiscovery("series",firstHop))!;
+        Ok(direct.More&&direct.Members.Count==2&&direct.Members[0] is {Id:840001,Relation:"前传"}&&http.Calls==start+1,
+            "show first link before deeper traversal");
+        var warm=(SeriesPage)(await FromDiscovery("series",firstHop,new Catalog(db,net,art,keys)))!;
+        Ok(warm.More&&warm.Members.Count==2&&http.Calls==start+1,"cached direct links available immediately across sessions");
+        http.Mode="offline";
+        var interrupted=(SeriesPage)(await FromDiscovery("series",origin))!;
+        Ok(interrupted.Message!=""&&interrupted.More&&interrupted.Members.Count==2,"offline retains cached series for retry");
+        http.Mode="";
+        var chain=(SeriesPage)(await FromDiscovery("series",origin))!;
+        Ok(!chain.More&&chain.Members.Select(m=>m.Id).SequenceEqual(new long[]{830001,840001,840005}),"deduplicate cycles, filter unrelated titles and order seasons");
+        var single=(SeriesPage)(await FromDiscovery("series",new{year=2026,month=1,subjectId=840002,online=true}))!;
+        Ok(!single.More&&single.Members.Count==1,"standalone title has no other members");
+        var related=new{year=2026,month=1,subjectId=840005,key="bgm-840001"};
+        Eq(((Meta)(await FromDiscovery("seriesDetails",related))!).Summary,"前作简介","open prior season from discovery");
+        await Fails<ArgumentException>(FromDiscovery("seriesDetails",unrelated),"cannot preview an unrelated key");
+        await Fails<ArgumentException>(FromDiscovery("addSeries",unrelated),"cannot add an unrelated key");
+        Ok(db.Read().Works.Count==0&&db.Read().SyncLog.Count==0,"browsing did not add works or synchronize");
         var added=await Task.WhenAll(Enumerable.Range(0,3).Select(_=>catalog.AddPremiere(2026,1,840001,ct)));
         Eq(added.Count(x=>x.Created),1,"concurrent add only once");
         Eq(added.Select(x=>x.Id).Distinct().Count(),1,"same identity");
@@ -136,6 +186,14 @@ public static partial class Checks
         Eq(db.Read().Get(other.Id).Files.Single().Number,2m,"separate season");
         Eq(catalog.Scan(null,ct).Created,0,"second scan doesn't duplicate");
         Eq(db.Read().Get(saved.Id).Status,3,"no status reset");
+        var prior=db.Read();
+        await FromDiscovery("seriesDetails",related);
+        var after=db.Read();
+        Eq(Json.Write(after.Works),Json.Write(prior.Works),"series details preserve files, playback, reviews and pending sync");
+        Eq(Json.Write(after.Settings),Json.Write(prior.Settings),"series cache preserves user preferences");
+        var existing=(SeriesAdd)(await FromDiscovery("addSeries",related))!;
+        Ok(existing.Added.Count==0&&existing.Skipped==1&&db.Read().Get(saved.Id) is {Status:3,Score:9,Comment:"保留"},
+            "series skips previously collected titles without overwriting local edits");
         db.Update(l=>l.Works.Add(new Work{Kind="anime",Title="同名译作",Source="bgm",BangumiId=890000,SourceId=890000,
             SearchNames=new(){new("Asa no Tegami","roman")}}));
         Fixture("month-files/Asa no Tegami - 03.mkv");
@@ -145,9 +203,10 @@ public static partial class Checks
         Eq(catalog.Scan(null,ct).Created,1,"wrong year not attached");
         http.Mode="partial";
         var partial=await catalog.Premieres(2026,2,true,ct);
-        Ok(!partial.Complete&&partial.Items.Count==2&&partial.Warning!="","partly loaded month flagged");
-        var persisted=await catalog.Premieres(2026,1,true,ct);
-        Ok(persisted.Cached&&persisted.Complete&&persisted.Items.Count==4&&persisted.Warning!="","preserve complete cache when second page fails");
+        Ok(!partial.Complete&&partial.Items.Count==2&&partial.Warning==""&&partial.NextOffset==4,"normal partial page has a cursor, not a warning");
+        await Fails<ProviderException>(catalog.Premieres(2026,2,false,ct,offset:4),"failed continuation");
+        await catalog.Premieres(2026,1,true,ct);
+        await Fails<ProviderException>(catalog.Premieres(2026,1,false,ct,offset:4),"failed refresh leaves stored month intact");
         http.Mode="offline";
         var reader=new Catalog(db,net,art,keys);
         int before=http.Calls;
@@ -158,23 +217,32 @@ public static partial class Checks
         await Fails<ProviderException>(reader.Premieres(2026,2,false,ct),"don't persist partial data");
         Ok((await reader.Premieres(2026,1,true,ct)).Warning!="","offline cache warning");
         http.Mode="bad";await Fails<ProviderException>(reader.Premieres(2026,3,true,ct),"malformed response");
-        http.Mode="short";Ok(!(await reader.Premieres(2026,3,true,ct)).Complete,"unexpected empty page");
-        http.Mode="repeat";Ok(!(await reader.Premieres(2026,3,true,ct)).Complete,"repeated page");
+        http.Mode="short";await reader.Premieres(2026,3,true,ct);
+        await Fails<ProviderException>(reader.Premieres(2026,3,false,ct,offset:4),"unexpected empty page");
+        http.Mode="repeat";await Fails<ProviderException>(reader.Premieres(2026,3,false,ct,offset:4),"repeated page");
         http.Mode="empty";Eq((await reader.Premieres(2026,4,false,ct)).Items.Count,0,"empty month");
         http.Mode="";
-        using(var pause=new CancellationTokenSource()){
-            var cancelAfterPreview=new ImmediateProgress(evt=>{
-                if(evt.Preview is {Complete:false,Month:0} partial&&partial.Items.Count>0)pause.Cancel();
-            });
-            await Fails<OperationCanceledException>(catalog.Premieres(2026,0,false,pause.Token,cancelAfterPreview),"cancel year after first nonempty page");
-        }
+        before=http.Calls;
+        var initial=(PremiereMonth)(await FromDiscovery("premieres",new{year=2026,month=0,offset=0}))!;
+        Ok(!initial.Complete&&initial.Items.Count==2&&initial.NextOffset==4,"annual first batch");
+        await Fails<OperationCanceledException>(catalog.Premieres(2026,0,false,new CancellationToken(true),offset:4),"cancel before next batch");
+        await Fails<ArgumentException>(catalog.Premieres(2026,0,false,ct,offset:2),"reject a filtered count as offset");
+        await Fails<ArgumentException>(catalog.Premieres(2026,0,true,ct,offset:4),"refresh must start at zero");
+        Eq(http.Calls,before+1,"no annual lookahead or unsolicited retries");
+        var slice=(SeriesPage)(await FromDiscovery("series",new{year=2026,month=0,subjectId=840001}))!;
+        Eq(slice.Members.Count,3,"series opens from first batch");
+        http.Mode="limited";before=http.Calls;
+        await Fails<ProviderException>(catalog.Premieres(2026,0,false,ct,offset:4),"rate limit pauses continuation");
+        var stillHere=await catalog.Premieres(2026,0,false,ct);
+        Ok(stillHere.Cached&&stillHere.NextOffset==4&&stillHere.Items.Count==2,"rate limit keeps previously loaded cards");
+        Eq(http.Calls,before+1,"no retry on rate limit before user action");
+        http.Mode="";
+        var tail=(PremiereMonth)(await FromDiscovery("premieres",new{year=2026,month=0,offset=4}))!;
+        Ok(tail.Items.Count==2&&tail.Complete,"retry resumes at failed raw offset");
+        await Fails<ArgumentException>(catalog.Premieres(2026,0,false,ct,offset:4),"no stale requests after end");
         var slices=new List<ProgressEvent>();
         var year=await catalog.Premieres(2026,0,false,ct,new ImmediateProgress(slices.Add));
-        var preview=slices.Single(x=>x.Preview!=null);
-        Ok(preview.Preview is {Complete:false,Month:0,Year:2026}&&preview.Preview.Items.Count>0&&
-            preview.Preview.Items.Count<year.Items.Count&&preview.Total>preview.Current&&preview.Current>0,
-            "first pageable slice is separate from the finished annual directory");
-        Ok(year.Month==0&&year.Items.Count==4&&year.Complete&&!year.Cached,"full year, all pages, no duplicates or foreign dates");
+        Ok(year.Month==0&&year.Items.Count==4&&year.Complete&&year.Cached,"full year, all pages, no duplicates or foreign dates");
         Ok(year.Items.Select(x=>x.Subject.Premiere?.Month).ToHashSet().SetEquals(new int?[]{1,12,null}),"year includes undated premieres and both ends of year");
         http.Mode="offline";
         var offlineYear=await new Catalog(db,net,art,keys).Premieres(2026,0,false,ct);
@@ -184,6 +252,12 @@ public static partial class Checks
         Ok(slices.First().Preview is {Complete:true,Cached:true,Month:0},"show annual cache before revalidation");
         var yearAdded=await catalog.AddPremiere(2026,0,840007,ct);
         Ok(db.Read().Get(yearAdded.Id).BangumiId==840007,"yearly preview adds exact subject");
+        var local=(SeriesAdd)(await FromDiscovery("addSeries",new{year=2026,month=0,subjectId=840005,key="bgm-830001"}))!;
+        Ok(db.Read().Get(local.Added.Single()) is {BangumiId:830001,Status:1,PendingBangumi:{CreateOnly:true}},
+            "explicit action adds only a linked work absent from the annual list");
+        var repeated=(SeriesAdd)(await FromDiscovery("addSeries",new{year=2026,month=0,subjectId=840005,all=true}))!;
+        Ok(repeated.Added.Count==0&&repeated.Skipped==3&&db.Read().Get(saved.Id) is {Status:3,Score:9,Comment:"保留"},
+            "a repeated series batch preserves every season and all local edits");
         await Fails<ArgumentException>(catalog.Premieres(2026,-1,false,ct),"negative period");
         Eq(db.Check(),"ok","cache integrity");
         var query="A & B + 晨光来信 #03";
@@ -198,6 +272,8 @@ public static partial class Checks
             var service=new Catalog(data,live,art,empty);
             foreach(var month in new[]{1,12}){
                 var actual=await service.Premieres(2026,month,true,ct);
+                while(!actual.Complete)actual=await service.Premieres(2026,month,false,ct,offset:actual.NextOffset);
+                actual=await service.Premieres(2026,month,false,ct);
                 Ok(actual.Complete&&actual.Items.Count>0,"complete public catalogue "+actual.Warning);
                 Ok(actual.Items.All(x=>x.Subject.Premiere==null||x.Subject.Premiere.Value.Month==month),"live dates");
                 Ok(actual.Items.Any(x=>x.Subject.Summary!=""&&x.Subject.Poster!=""&&x.Wishes>0&&x.Heat>=x.Wishes),"usable live metadata");

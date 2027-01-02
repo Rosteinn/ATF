@@ -1,10 +1,37 @@
-import {i,esc,kinds,act,ico,opts,shortDate,badge,bangumiIdentity} from './views.js';
+import {i,esc,kinds,act,ico,opts,shortDate,badge,bangumiIdentity,mirrorDisabled} from './views.js';
 import {graphicsText} from './graphics.js';
 import {scoreCollectionLimit} from './premieres.js';
+import {updatePanel} from './updates.js';
 const toggle=(key,title,note,s,disabled=false)=>`<label class="setting-row"><span class="spacer"><b>${title}</b><small>${note}</small></span><input type="checkbox" role="switch" data-pref="${key}" ${s[key]?'checked':''} ${disabled?'disabled':''}></label>`;
 const heading=(title,desc)=>`<div class="setting-title"><h2>${title}</h2><small>${desc||''}</small></div>`;
+export function networkSettings(p){
+ const mirror=!!p.bangumiMirror;
+ const choice=(label,selected,mode)=>act('chooseNetwork',label,selected?'active':'','',`data-value="${mode}" aria-pressed="${selected}"`);
+ return `<div class="setting-title setting-tools" id="networkHeading"><h2>网络设置</h2>${act('network','网络检测','light','sync')}</div>
+ <section class="sheet" aria-labelledby="networkHeading">
+  <div class="setting-row network-source">
+   <div class="spacer"><b>Bangumi 访问方式</b>
+    <small>中国大陆地区访问官网可能需要网络代理。</small></div>
+   <div class="segment" role="group" aria-label="Bangumi 访问方式">
+    ${choice('Bangumi 官方网站',!mirror,'official')}${choice('镜像网站',mirror,'mirror')}
+   </div>
+  </div>
+  <div class="setting-row mirror-note"><div class="spacer">
+   <b>第三方镜像 · agm.lat</b>
+   ${mirror?`<small>仅提供新番、搜索、同系列、海报和日历等公开资料。账户连接、导入收藏、个人评分与短评、进度同步已暂停。</small>
+   <small>待看和播放进度仅保存在本机。切回官网可恢复个人功能。</small>`:
+   '<small>可单独检测镜像接口与封面，检测不会切换访问方式。</small>'}
+  </div>${act('mirrorNetwork','镜像检测','secondary','sync')}</div>
+ </section>`;
+}
 export function sessionText(s,key){
  const status=s.accounts?.[key]||{};
+ if(key==='bgm'&&s.db.settings.bangumiMirror){
+  return `<div class="spacer"><div class="row">${bangumiIdentity(s,null,true)}${badge('镜像模式 · 已暂停','soft')}</div>
+   <small>切换到 Bangumi 官方网站后可使用账户功能。${status.saved?'已保留本机登录信息。':''}</small></div>
+   ${status.saved?act('checkConnections','验证','light','sync','data-value="bgm" '+mirrorDisabled):''}
+   ${act('account',status.saved?'管理':'连接账户','secondary','',mirrorDisabled)}`;
+ }
  const name=key==='bgm'?'Bangumi':'TMDB';
  const state=({active:'已连接',pending:'等待验证',none:'未连接',unreadable:'凭据不可用',offline:'暂时离线',changed:'账号已改变',expired:'登录失效',restricted:'访问受限'})[status.state]||'未连接';
  const time=status.checkedAt?'　'+shortDate(status.checkedAt):'';
@@ -16,12 +43,13 @@ export function sessionText(s,key){
   ${act(key==='bgm'?'account':'tmdb',status.saved?(status.usable?'管理':'重新连接'):(key==='bgm'?'连接账户':'配置令牌'),'secondary')}`;
 }
 export function accountRows(s){
- const p=s.db.settings,connected=s.accounts?.bgm?.saved;
+ const p=s.db.settings,connected=s.accounts?.bgm?.saved,paused=!!p.bangumiMirror;
  const pending=s.db.works.filter(w=>w.pendingBangumi?.user===p.bangumiUser).length;
  return `<div class="setting-row" id="session-bgm">${sessionText(s,'bgm')}</div>
- ${toggle('bangumiSync','自动同步 Bangumi 进度',!connected?'连接 Bangumi 后可开启。默认关闭。':'新动漫匹配后加入待看，切换观看状态时自动同步。启动和重新扫描时核对云端进度。评分、短评需手动提交。',p,!connected)}
- ${toggle('bangumiPrivate','Bangumi 私密模式',p.bangumiPrivate?'上传时收藏、评分和短评仅自己可见。单集标记只保存在本机。开启此项不会批量更改已有收藏。':'新收藏默认公开。已有私密收藏保持私密，可在作品详情的「我的评分」里逐条修改。',p)}
- ${connected?(p.bangumiSync?`<div class="setting-row"><div class="spacer"><b>${pending?pending+' 部动漫等待同步':'没有待提交的观看状态'}</b><small>找不到唯一条目时，请在作品详情中核对。断网后可在这里重试。</small></div>${act('syncBangumi','立即同步','secondary','sync')}</div>`:toggle('pullOnOpen','仅从 Bangumi 读取进度','启动和重新扫描时读取已确认的条目，保留未提交的本地修改。',p)):''}
+ ${toggle('bangumiSync','自动同步 Bangumi 进度',paused?'镜像模式下，待看和观看状态只保存到本机。':!connected?'连接 Bangumi 后可开启。默认关闭。':'新动漫匹配后加入待看，切换观看状态时自动同步。启动和重新扫描时核对云端进度。评分、短评需手动提交。',p,paused||!connected)}
+ ${toggle('bangumiPrivate','Bangumi 私密模式',paused?'已保留原有可见性设置。':p.bangumiPrivate?'上传时收藏、评分和短评仅自己可见。单集标记只保存在本机。开启此项不会批量更改已有收藏。':'新收藏默认公开。已有私密收藏保持私密，可在作品详情的「我的评分」里逐条修改。',p,paused)}
+ ${p.bangumiSync&&!p.bangumiPrivate?toggle('confirmPublicWish','加入待看前提示',paused?'镜像模式下不会公开收藏。':'单部作品加入待看时，提醒新收藏可能公开。批量加入始终需要确认。',p,paused):''}
+ ${connected?(p.bangumiSync?`<div class="setting-row"><div class="spacer"><b>${pending?pending+' 部动漫等待同步':'没有待提交的观看状态'}</b><small>${paused?'切回官网后可继续同步之前的待提交记录。':'找不到唯一条目时，请在作品详情中核对。断网后可在这里重试。'}</small></div>${act('syncBangumi','立即同步','secondary','sync',paused?mirrorDisabled:'')}</div>`:toggle('pullOnOpen','仅从 Bangumi 读取进度','启动和重新扫描时读取已确认的条目，保留未提交的本地修改。',p,paused)):''}
  <div class="setting-row"><div class="spacer"><b>同步记录</b><small>本机保留最近 200 条操作结果，便于检查状态变化和失败原因。</small></div>
  ${act('journal','查看记录','secondary','history')}<input type="checkbox" role="switch" aria-label="记录 Bangumi 同步结果" data-pref="recordSync" ${p.recordSync?'checked':''}></div>
  <div class="setting-row" id="session-tmdb">${sessionText(s,'tmdb')}</div>
@@ -56,9 +84,10 @@ function appearance(s){
 }
 export function settings(s){
  const db=s.db,p=db.settings;
- return `<div class="page settings"><div class="page-head">${act('checkConnections','检查登录状态','secondary','person','id="checkAll"')}${act('scan','重新扫描','secondary','sync')}</div>
+ return `<div class="page settings">
+ ${networkSettings(p)}
  ${appearance(s)}
- ${heading('媒体位置',db.roots.length+' 个位置')}
+ <div class="setting-title setting-tools"><h2>媒体位置</h2><small>${db.roots.length} 个位置</small>${act('scan','重新扫描','light','sync')}</div>
  <section class="sheet">
  ${db.roots.map(r=>`<div class="setting-row">${i(r.singleFile?'file':'folder')}<div class="spacer">
  <b class="trim selectable" title="${esc(r.path)}">${esc(r.path)}</b><small>${kinds[r.kind]} · ${r.videoCount} 个视频 · ${shortDate(r.lastScan)}</small>
@@ -69,9 +98,9 @@ export function settings(s){
  ${toggle('watchFolders','运行时监听下载完成','监听已添加的文件夹及子目录。视频或字幕停止写入约 12 秒后自动扫描，沿用资料匹配和 Bangumi 同步设置。仅添加单个视频时不监听所在目录。',p)}
  ${toggle('hideExtras','略过花絮和菜单','略过 EXTRA、PV、CM、NCOP、样片等内容。下次扫描时生效。',p)}
  </section>
- <div class="setting-title" id="accountHeading"><h2>账户与图片来源</h2>${act('network','网络检查','light','sync')}</div>
+ <div class="setting-title" id="accountHeading"><h2>账户与图片来源</h2>${p.bangumiMirror?act('openNetwork','网络设置','link','link'):''}</div>
  <section class="sheet">
- ${toggle('fetchMetadata','自动匹配作品资料','从文件名提取片名，优先使用离线索引。联网时向相应资料源查询片名或条目编号，不上传原始视频、字幕或路径。',p)}
+ ${toggle('fetchMetadata','自动匹配作品资料',p.bangumiMirror?'镜像模式下动漫优先使用本地索引，不会将本地文件名自动发往镜像。电影和电视剧的资料源不变。':'从文件名提取片名，优先使用离线索引。联网时向相应资料源查询片名或条目编号，不上传原始视频、字幕或路径。',p)}
  ${accountRows(s)}
  <div class="setting-row">${i('grid')}<div class="spacer"><b>本地番剧索引</b><small>${s.indexSize.toLocaleString()} 条 · 只含标题、年份、类别和条目编号，不含海报与简介。</small></div>${act('refresh','更新片库资料','secondary','sync')}</div>
  </section>
@@ -97,6 +126,7 @@ export function settings(s){
    <div class="row wrap">${act('backupOpen','打开目录','link')+act('chooseRestore','恢复备份','secondary')+act('backup','立即备份','primary')}</div>
   </div>
  </section>
+ ${updatePanel(s.appUpdate)}
  ${heading('关于 ATF',[esc(s.version||''),'Windows x64'].filter(Boolean).join('  ·  '))}
  <section class="sheet">
  <div class="setting-row"><img class="atf-mark" src="assets/atf.svg" height="46" alt="ATF"><div class="spacer"><b>ATF · AnimeTvFilm Manager</b><small>片库、图片缓存和加密凭据保存在本机。分享程序时请勿分享个人数据目录。</small></div>${act('folder','打开数据目录','secondary','folder','data-file=""')}</div>

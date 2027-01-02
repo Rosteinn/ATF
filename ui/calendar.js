@@ -32,6 +32,18 @@ function schedule(db,w,now){
  }
  return {onDay,slot,premiere,over,next,dates};
 }
+// A dated episode already supplies this week's slot without a network request.
+export function needsCalendar(s,now=new Date()){
+ if(!['home','detail'].includes(s.route)||!s.db.settings.fetchMetadata||
+    now-Date.parse(s.db.calendar?.updated)<6*3600000)return false;
+ const start=shift(now,-weekday(now)),first=key(start),last=key(shift(start,6)),today=key(now);
+ return s.db.works.some(w=>{
+  if(w.kind!=='anime'||!w.bangumiId||![1,3].includes(w.status)||s.route==='detail'&&s.id!==w.id)return false;
+  const {over,premiere,dates}=schedule(s.db,w,now);
+  if(over||premiere&&premiere>today)return false;
+  return !dates.some(e=>e.airDate>=first&&e.airDate<=last);
+ });
+}
 export function calendarModel(db,now=new Date()){
  const start=shift(now,-weekday(now));
  const data=db.works.filter(w=>w.kind==='anime'&&[1,3].includes(w.status)).sort((a,b)=>b.status-a.status)

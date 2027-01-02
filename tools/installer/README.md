@@ -1,6 +1,6 @@
 # ATF 安装包构建
 
-本目录包含 ATF 的 Windows x64 安装脚本，按 [GPL-3.0-only](../../LICENSE) 发布。需要安装程序的用户可在 GitHub Releases 下载 `ATF-v1.0-Setup-x64.exe`。
+本目录包含 ATF 的 Windows x64 安装脚本，按 [GPL-3.0-only](../../LICENSE) 发布。需要安装程序的用户可在 GitHub Releases 下载 `ATF-v1.1-Setup-x64.exe`。
 
 ## 构建
 
@@ -12,11 +12,20 @@
 .\tools\installer\Build-Installer.ps1 -MakeNsis 'C:\Tools\nsis-3.13\Bin\makensis.exe'
 ```
 
-如果 NSIS 已加入 PATH，可省略 `-MakeNsis` 参数。安装脚本默认读取 `artifacts\win-release` 的免安装包和校验清单，在 `artifacts\installer-随机编号` 中生成安装器、`setup.sha256` 和临时工作副本 `stage`。不要上传 `stage`。使用 `-Source`、`-Release`、`-Output` 可分别指定源码根目录、运行包目录和全新输出目录。
+如果 NSIS 已加入 PATH，可省略 `-MakeNsis` 参数。安装脚本默认读取 `artifacts\win-release` 的免安装包和校验清单，在 `artifacts\installer-随机编号` 中生成安装器、`setup.sha256`、`SHA256SUMS.txt` 和临时工作副本 `stage`。不要上传 `stage`。使用 `-Source`、`-Release`、`-Output` 可分别指定源码根目录、运行包目录和全新输出目录。
 
 脚本会先验证 SHA-256、项目版本、运行包文件名和发布清单，将包括 LICENSE 在内的所有非 EXE 文件与源码逐一比对，再打包。制作新版本时应先按主项目说明构建并校验免安装 ZIP。源代码目录需含 `Directory.Build.props`、`tools\release-files.txt`、桌面图标、界面与声明文件。不要从使用过的运行目录打包。
 
 此次取用的 NSIS 3.13 便携 ZIP 的 SHA-256 为 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`。脚本本身不联网、不安装程序、不调用签名证书，也不推送 GitHub。重新编译时安装器中的时间信息可能改变，应为新产物重新计算校验值。
+
+## 自动更新发布检查
+
+1. 在 `Directory.Build.props` 中使用递增的数字版本（如 `1.1` 或 `1.1.1`）。安装包的 ProductVersion、文件名和 GitHub 标签必须对应同一个版本。
+2. 安装器输出目录中的 `SHA256SUMS.txt` 同时包含已核对的免安装 ZIP 和新安装器。发布时使用这份清单，源码包等其他校验值可另起一行追加。若对安装器签名，需在签名后重新计算清单中的安装器摘要。
+3. 由 Rosteinn 在公开仓库 `Rosteinn/ATF` 创建标签 `v<版本>` 的正式发布，上传 `ATF-v<版本>-Setup-x64.exe` 与 `SHA256SUMS.txt`，确认两者都有 GitHub 生成的 SHA-256 摘要。客户端只查询最新正式版，校验发布者、地址、大小和摘要。草稿、预发布和较低版本不会安装。此机制信任 GitHub 及发布者账号，无法替代代码签名。
+4. 用测试片库检查「设置 → 软件更新」。在测试项目运行 `--update-only` 可离线检查更新流程，`--update-live` 会下载并核验当前公开安装包，随后删除且不执行。
+
+安装版校验通过后在退出时调用 `/S /ATFUPDATE`。用户选择立即重启时额外传入 `/ATFRESTART`。更新模式要求已登记的旧版安装、产品标记及版本一致，等待退出释放文件后才替换程序。安装失败时尝试恢复原程序文件。个人数据目录不在安装清单里。
 
 ## 安装与卸载
 

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import {dateKey,airLabel,airState,monthRows,newMonth,premieres,premierePreview,withSchedule,appendPremieres} from '../ui/premieres.js';
+import {dateKey,airLabel,airState,monthRows,newMonth,premieres,premierePreview,showPreviewPoster,withSchedule,appendPremieres,acceptPremieres} from '../ui/premieres.js';
 import {searchNames,queryFor,resourceButton,queryPicker} from '../ui/resources.js';
-// The dialog module used by the series shelf looks up its modal during initialization.
-globalThis.document={querySelector:()=>null};
-const {detail}=await import('../ui/detail.js');
-delete globalThis.document;
+import {detail} from '../ui/detail.js';
 let count=0;
 const eq=(a,b)=>{assert.deepEqual(a,b);count++};
 const ok=a=>{assert.ok(a);count++};
@@ -20,6 +17,11 @@ eq(airState(null,now),'日期待定');
 eq(airLabel(null),'开播日期待定');
 eq(airLabel(now),'2026 年 12 月 31 日开播');
 const p=newMonth(d);
+eq([p.year,p.month],[2026,0]);
+const initial=premieres({db:{works:[]}},d);
+ok(initial.includes('在全年中搜索')&&initial.includes('data-act="wholeYear" aria-pressed="true"'));
+ok(/data-act="chooseMonth" data-value="12" aria-pressed="false" aria-current="date"/.test(initial));
+p.month=12;
 const item=(id,day,heat,wishes,type='TV')=>({subject:{id,source:'bgm',title:'动画 '+id,original:'アニメ '+id,
  type,premiere:day,poster:'https://lain.bgm.tv/item/'+id,searchNames:[],summary:'简介 '+id},heat,wishes});
 const entries=[item(3,now,220,11),item(4,'2026-12-08',160,21,'WEB'),
@@ -65,6 +67,10 @@ eq(queryFor(node),'夜风');
 node.closest=()=>({querySelector:()=>({value:''})});eq(queryFor(node),'Night');
 ok(queryPicker(searchNames(m)).includes('Night &amp; Wind'));
 const s={premieres:p,db,id:'3',route:'preview'};
+const preview=premierePreview(s,now);
+ok(preview.includes('aria-label="系列作品" id="series" hidden'));
+ok(preview.indexOf('id="series"')<preview.indexOf('同月新番'));
+ok(!premierePreview({...s,id:'999999'},now).includes('id="series"'));
 ok(premierePreview(s,now).includes('加入待看'));
 ok(premierePreview(s,now).includes(resourceButton()));
 ok(!premierePreview(s,now).includes('data-act="goResource"'));
@@ -88,6 +94,49 @@ function checkPeriodOrder(markup){
  eq(strip.match(/aria-pressed="true"/g)?.length,1);
 }
 checkPeriodOrder(html);
+// The marker follows the local calendar even while browsing a different year.
+function yearChoices(markup){
+ const list=markup.match(/<select id="monthYear"[^>]*>(.*?)<\/select>/s)[1];
+ return [...list.matchAll(/<option value="(\d+)"([^>]*)>([^<]+)<\/option>/g)];
+}
+for(const [markup,current] of [[html,2026],[premieres(s,new Date(2027,0,1)),2027]]){
+ const choices=yearChoices(markup);
+ eq(choices.filter(([, ,attr])=>attr.includes('aria-current="date"')).map(([,value])=>value),[String(current)]);
+ eq(choices.filter(([, ,attr])=>attr.includes('selected')).map(([,value])=>value),['2026']);
+ ok(choices.every(([,value,,label])=>label===value+' 年'));
+ eq(markup.match(/data-act="chooseMonth"[^>]*aria-current="date"/g)?.length||0,current===2026?1:0);
+}
+// Simulate loading a full-size portrait on a 150% display.
+{
+ let notify,layer,stopped=false;
+ const draws=[],ctx={drawImage(...args){draws.push(args)}};
+ const image={isConnected:true,naturalWidth:1366,naturalHeight:1948,classList:new Set(),
+  after(node){layer=node;node.isConnected=true}};
+ globalThis.devicePixelRatio=1.5;
+ globalThis.requestAnimationFrame=fn=>fn();
+ globalThis.ResizeObserver=class{
+  constructor(fn){notify=(width,height)=>fn([{contentRect:{width,height}}])}
+  observe(node,options){eq(node,image);eq(options.box,'device-pixel-content-box')}
+  disconnect(){stopped=true}
+ };
+ globalThis.document={createElement:()=>({classList:new Set(),getContext:()=>ctx,setAttribute(){},remove(){layer=null}})};
+ try{
+  showPreviewPoster(image);
+  notify(288,403.1875);
+  eq([layer.width,layer.height,ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality],[432,605,true,'high']);
+  ok(layer.classList.has('ready')&&!image.classList.has('ready'));
+  const [src,x,y,sw,sh,...dest]=draws[0];
+  ok(src===image&&x===0&&y>0&&sw===1366&&Math.abs(2*y+sh-1948)<.001);
+  eq(dest,[0,0,432,605]);
+  notify(288,403.1875);eq(draws.length,1);
+  notify(240,336);eq([layer.width,layer.height],[360,504]);
+  notify(500,700);ok(!layer&&image.classList.has('ready'));
+  image.isConnected=false;notify(0,0);ok(stopped);
+ }finally{
+  delete globalThis.devicePixelRatio;delete globalThis.requestAnimationFrame;
+  delete globalThis.ResizeObserver;delete globalThis.document;
+ }
+}
 // Public ratings on discovery cards are separate from the viewer's score.
 const owned={...db.works[0],source:'bgm',sourceId:4,rating:7.3,score:10};
 const rated=(rating,work=owned,month=12)=>({
@@ -161,23 +210,50 @@ eq(owned.rating,7.3);
 ok(premierePreview(rated(null),now).includes('aria-label="Bangumi 评分 7.3"'));
 ok(premierePreview({...s,db:{works:[owned]},id:'3'},now).includes('Bangumi 评分 7.3'));
 let appended='';
-const grid={childElementCount:72,insertAdjacentHTML:(where,markup)=>{appended=markup}};
+const grid={childElementCount:100,insertAdjacentHTML:(where,markup)=>{appended=markup}};
 const nextBatch=rated(7.8,owned,0);
-nextBatch.premieres.page.items=Array.from({length:73},(_,n)=>({...item(800+n,now,73-n,1),subject:{...m,id:800+n,rating:n===72?7.8:null}}));
+nextBatch.premieres.page.items=Array.from({length:101},(_,n)=>({...item(800+n,now,101-n,1),subject:{...m,id:800+n,rating:n===100?7.8:null}}));
 appendPremieres({querySelector:s=>s==='.month-grid'?grid:{remove(){}}},nextBatch,now);
-ok(appended.includes('data-subject="872"')&&appended.includes('Bangumi 评分 7.8'));
+ok(appended.includes('data-subject="900"')&&appended.includes('Bangumi 评分 7.8'));
 const yearState={...s,premieres:{...newMonth(d),month:0,page:{updated:now,complete:true,items:
  Array.from({length:180},(_,n)=>item(100+n,n===179?now:'2026-01-01',200+n,180-n))}}};
 const yearHtml=premieres(yearState,d);
 checkPeriodOrder(yearHtml);
 ok(yearHtml.includes('data-act="wholeYear" aria-pressed="true"')&&yearHtml.includes('在全年中搜索'));
 ok(yearHtml.includes('180 部')&&yearHtml.includes('data-subject="279"')&&!yearHtml.includes('data-subject="100"'));
-eq(yearHtml.match(/class="tile month-card"/g)?.length,72);
+eq(yearHtml.match(/class="tile month-card"/g)?.length,100);
+const firstHundred=yearState.premieres.page.items.slice(0,100);
+for(const month of [0,10]){
+ const period={...newMonth(d),month,group:'all'};
+ const current={...s,premieres:period};
+ const batch={year:2026,month,updated:now,items:firstHundred,complete:false,nextOffset:100,total:180};
+ acceptPremieres(period,batch,0);
+ ok(premieres(current,d).includes('已加载 100 / 180'));
+ const view={querySelector:q=>q==='.month-grid'?grid:{remove(){}}};
+ eq(appendPremieres(view,current,now),100);
+ eq(appendPremieres(view,{...current,monthBusy:true},now),0);
+ period.term='no matches';
+ ok(premieres(current,d).includes('加载更多')&&!premieres(current,d).includes('暂无收录'));
+ eq(appendPremieres({querySelector:q=>q==='.month-grid'?null:{}},current,now),100);
+ period.moreError='请求过多';
+ ok(premieres(current,d).includes('重试')&&premieres(current,d).includes('请求过多'));
+ period.term='';period.moreError='';
+ const last={...batch,items:yearState.premieres.page.items.slice(100),nextOffset:0,complete:true};
+ acceptPremieres(period,{...last,year:2025},100);
+ acceptPremieres(period,last,99);
+ eq(period.page.items.length,100);
+ acceptPremieres(period,last,100);
+ acceptPremieres(period,last,100);
+ eq(period.page.items.length,180);
+ eq(premieres(current,d).match(/class="tile month-card"/g)?.length,180);
+ ok(!premieres(current,d).includes('more-premieres'));
+}
+eq(appendPremieres({querySelector:q=>q==='.month-grid'?grid:{remove(){}}},yearState,now),0);
+eq(appended.match(/class="tile month-card"/g)?.length,80);
+ok(appended.includes('data-subject="100"'));
 yearState.premieres.order='score';
 ok(premieres(yearState,d).includes('79 部'));
-appendPremieres({querySelector:s=>s==='.month-grid'?grid:{remove(){}}},yearState,now);
-eq(appended.match(/class="tile month-card"/g)?.length,7);
-ok(appended.includes('data-subject="201"')&&!appended.includes('data-subject="200"'));
+ok(premieres(yearState,d).includes('data-subject="201"')&&!premieres(yearState,d).includes('data-subject="200"'));
 yearState.premieres.order='wishes';
 ok(premieres(yearState,d).includes('data-subject="100"'));
 yearState.premieres.term='动画 279';

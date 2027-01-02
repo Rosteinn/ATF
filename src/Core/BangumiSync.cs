@@ -47,6 +47,15 @@ public sealed partial class Catalog
     static bool QueueStatus(Library db,Work w,bool createOnly)
     {
         var s=db.Settings;
+        if(s.BangumiMirror){
+            // A mirror wish is local even if its first file arrives after switching back.
+            // Leave unrelated pending writes and disposable scan placeholders alone.
+            if(w.Kind==Media.Anime&&w.PendingBangumi?.Status!=w.Status){
+                w.PendingBangumi=null;
+                if(w.Manual||w.Confirmed||!createOnly){w.Dirty=true;w.ReviewOnly=false;}
+            }
+            return false;
+        }
         if(w.Status==0||!s.BangumiSync||s.BangumiUser==""||w.Kind!=Media.Anime||
            w.Source is not ("" or "bgm")||w.Account!=""&&w.Account!=s.BangumiUser||
            w.PendingBangumi is {} old&&old.User!=s.BangumiUser)return false;
@@ -68,7 +77,9 @@ public sealed partial class Catalog
         if(w.Status==status)return;
         Viewing.StatusChanging(w,status);
         w.Status=status;
-        if(!QueueStatus(db,w,createOnly)&&!createOnly){w.Dirty=true;w.ReviewOnly=false;}
+        if(!QueueStatus(db,w,createOnly)&&(!createOnly||db.Settings.BangumiMirror&&w.Kind==Media.Anime)){
+            w.Dirty=true;w.ReviewOnly=false;
+        }
     }
     static void ChangeWatched(Library db,Work w,Video file,bool watched)
     {
@@ -80,9 +91,17 @@ public sealed partial class Catalog
             else w.ReviewOnly=false;
         }
     }
+    // Opting out belongs to the account shown in the single-title confirmation.
+    // Commit it alongside the new wish, never on opening or cancelling a dialog.
+    static void RememberPublicWishChoice(Settings settings,string account)
+    {
+        if(!settings.BangumiMirror&&account!=""&&account==settings.BangumiUser&&settings.BangumiSync&&!settings.BangumiPrivate)
+            settings.ConfirmPublicWish=false;
+    }
     static void StopAutoSync(Library db)
     {
         db.Settings.BangumiSync=false;
+        db.Settings.ConfirmPublicWish=true;
         foreach(var w in db.Works.Where(x=>x.PendingBangumi!=null)){
             if(!w.PendingBangumi!.CreateOnly){w.Dirty=true;w.ReviewOnly=false;}
             w.PendingBangumi=null;
@@ -109,7 +128,7 @@ public sealed partial class Catalog
     {
         var s=db.Settings;
         var live=db.Works.Find(x=>x.Id==prior.Id);
-        return s.BangumiUser==user&&s.BangumiSync==automatic&&(automatic||s.PullOnOpen)&&
+        return !s.BangumiMirror&&s.BangumiUser==user&&s.BangumiSync==automatic&&(automatic||s.PullOnOpen)&&
             live!=null&&live.BangumiId==prior.BangumiId&&live.Account==prior.Account&&live.Status==prior.Status&&
             live.PendingBangumi==prior.PendingBangumi&&Eligible(live,user,automatic);
     }
@@ -120,6 +139,7 @@ public sealed partial class Catalog
         await bangumiGate.WaitAsync(ct);
         try{
             var db=Store.Read();var s=db.Settings;var user=s.BangumiUser;
+            if(s.BangumiMirror||Online.UsingMirror)return new(0,0,0,Array.Empty<string>());
             bool automatic=s.BangumiSync;
             var notes=new HashSet<string>();
             int synced=0,written=0;

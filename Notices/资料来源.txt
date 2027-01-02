@@ -1,4 +1,4 @@
-﻿ATF 1.0   ·   资料来源与组件说明
+﻿ATF 1.1   ·   资料来源与组件说明
 
 动漫索引
 bangumi-data 0.3.242，由 bangumi-data 项目贡献者整理。
@@ -10,6 +10,8 @@ https://github.com/bangumi-data/bangumi-data
 Bangumi 番组计划   https://bgm.tv/
 Bangumi 小电视图标来自 https://bangumi.tv/img/favicon.ico ，用于标识 Bangumi 服务。
 API 文档   https://github.com/bangumi/api
+可选的第三方镜像 agm.lat 仅用于公开资料和封面，由独立维护者提供。
+镜像说明   https://bangumi.tv/group/topic/462456
 条目主图、周历、关联作品、按月新番和收藏人数由 Bangumi 公开接口提供。ATF 根据主图实际宽高判断横图是否适用，根据各收藏状态的人数之和排列热门作品。节目排期以实际播出为准。
 TVmaze   https://www.tvmaze.com/api
 Kitsu   https://kitsu.app/
@@ -32,4 +34,4 @@ WebView2 SDK 由 Microsoft 提供，见 WebView2-License.txt 和 WebView2-Notice
 
 ATF 许可
 ATF 自有代码和构建脚本按 GNU 通用公共许可证第 3 版（GPL-3.0-only）发布，全文见程序目录中的 LICENSE。
-本版对应源码和安装脚本见同一发行页的 ATF-v1.0-source.zip。以上第三方组件、资料和标识各自适用原有条款。
+本版对应源码和安装脚本见同一发行页的 ATF-v1.1-source.zip。以上第三方组件、资料和标识各自适用原有条款。

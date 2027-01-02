@@ -21,19 +21,20 @@ public sealed partial class ImageCache : IDisposable
         return match.Success?LocalUrl+match.Groups[1].Value:url;
     }
     readonly HttpClient client;
+    internal BangumiNetwork? Network {get;set;}
     const int Max=20*1024*1024;
     public ImageCache(string directory,HttpMessageHandler? handler=null)
     {
         DirectoryPath=Path.GetFullPath(directory);
         Directory.CreateDirectory(DirectoryPath);
-        client=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){
+        client=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){
             Timeout=TimeSpan.FromSeconds(15),MaxResponseContentBufferSize=Max
         };
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",BuildInfo.UserAgent);
     }
     public static bool Trusted(string? input)=>Uri.TryCreate(input,UriKind.Absolute,out var url)
         &&url.Scheme=="https" && url.IsDefaultPort&&url.UserInfo.Length==0&&url.Host is
-        "lain.bgm.tv" or "lain.bangumi.tv" or "image.tmdb.org" or "static.tvmaze.com" or "static2.tvmaze.com" or "media.kitsu.app";
+        "lain.bgm.tv" or "image.tmdb.org" or "static.tvmaze.com" or "static2.tvmaze.com" or "media.kitsu.app";
     public static string PictureType(byte[] bytes)
     {
         if(bytes.Length<12||bytes.Length>Max)throw new InvalidDataException("图片无效或大于 20 MB。");
@@ -152,12 +153,34 @@ public sealed partial class ImageCache : IDisposable
         if(Existing(url) is {} cached)return cached;
         return Save(key,await Download(url,ct));
     }
+    // Browser requests never carry the WebView's cookies, referrer or headers to the mirror.
+    // Reuse local art, but don't put every thumbnail from infinite scrolling into the library.
+    public async Task<byte[]> ReadMirrorCover(string url,CancellationToken ct)
+    {
+        var route=Network?.Current;
+        if(route?.Mirror!=true)throw new InvalidOperationException("未启用镜像。");
+        var target=BangumiNetwork.MirrorImage(new Uri(url));
+        if(Existing(url) is {} local&&IsStored(local)){
+            var file=Path.Combine(DirectoryPath,local[LocalUrl.Length..]);
+            if(new FileInfo(file).Length<=Max)return await File.ReadAllBytesAsync(file,ct);
+        }
+        using var cancel=CancellationTokenSource.CreateLinkedTokenSource(ct,route.Changed);
+        return await ReadImage(target,cancel.Token);
+    }
     async Task<byte[]> Download(string url,CancellationToken ct)
     {
         if(!Trusted(url))throw new InvalidDataException("只能下载指定资料源的图片。");
-        using var r=await client.GetAsync(url,ct);
+        var target=new Uri(url);
+        var route=target.Host=="lain.bgm.tv"?Network?.Current:null;
+        using var cancel=route==null?null:CancellationTokenSource.CreateLinkedTokenSource(ct,route.Changed);
+        return await ReadImage(route?.Mirror==true?BangumiNetwork.MirrorImage(target):target,cancel?.Token??ct);
+    }
+    async Task<byte[]> ReadImage(Uri target,CancellationToken ct)
+    {
+        using var r=await client.GetAsync(target,ct);
         if(!r.IsSuccessStatusCode)throw new IOException("图片服务暂不可用。");
         var bytes=await r.Content.ReadAsByteArrayAsync(ct);
+        ct.ThrowIfCancellationRequested();
         PictureType(bytes);
         return bytes;
     }

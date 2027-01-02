@@ -115,7 +115,9 @@ internal sealed partial class MainForm
         await click("#back");await wait("document.documentElement.dataset.page==='anime'");
         await click("#find");
         await Eval("document.querySelector('#search').value='海盗战记';document.querySelector('#search').dispatchEvent(new Event('input'))");
-        await wait("document.documentElement.dataset.page==='search'&&document.querySelector("+Json.Write(tile)+")");
+        await wait("document.documentElement.dataset.page==='search'&&document.querySelector("+Json.Write(tile)+")&&document.querySelectorAll('.posters .tile').length===1");
+        await click("#endSearch");
+        await wait("document.documentElement.dataset.page==='search'&&!document.querySelector('#search').value&&document.activeElement.id==='search'&&document.querySelectorAll('.posters .tile').length>1");
         await click("#endSearch");
         await wait("document.documentElement.dataset.page==='anime'");
         Mark("Alternate Chinese title found");

@@ -1,4 +1,4 @@
-import {act,esc,i,opts,showTitle,statuses,bangumiIdentity,bangumiName} from './views.js';
+import {act,esc,i,statusOptions,showTitle,statuses,bangumiIdentity,bangumiName,reviewPaused} from './views.js';
 import {dialog,failDialog,modal} from './dialogs.js';
 import {pendingEpisodeCount} from './viewing.js';
 
@@ -7,7 +7,7 @@ function reviewFields(w){
  const title=esc(showTitle(w));
  return `<div class="review-identity">
    <strong class="trim" title="${title}">${title}</strong>
-   <label class="row"><span>观看状态</span><select id="reviewStatus">${opts(statuses,w.status)}</select></label>
+   <label class="row"><span>观看状态</span><select id="reviewStatus">${statusOptions(w.status)}</select></label>
   </div>
   <div class="review-stars">
    <div class="row"><b id="valueLabel" aria-live="polite">${w.score?w.score+' / 10':'尚未评分'}</b>
@@ -50,6 +50,7 @@ function cloudFields(w,state){
 // Keep both entry points on one editor. A late visibility response may only
 // update this editor's cloud controls, never the draft or a newer dialog.
 export function openReview(w,state,{request,load,notice,handle}){
+ if(reviewPaused(w,state)){notice('镜像网站已暂停个人评分和短评。请在网络设置中切回 Bangumi 官方网站。');return}
  const p=state.db.settings,anime=w.kind==='anime',id=w.id;
  const target={id,user:p.bangumiUser,subjectId:w.bangumiId};
  const mismatch=!!w.account&&w.account!==target.user;

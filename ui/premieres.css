@@ -1,33 +1,36 @@
 /* Monthly catalogue uses the same rail, neutral surfaces and cover proportions as the library. */
 .premiere-page{container-type:inline-size}
-.month-strip{display:flex;align-items:center;gap:clamp(4px,1vw,16px);padding-bottom:1.12em;border-bottom:1px solid var(--stroke)}
-.month-strip .months{flex:1;display:grid;grid-template-columns:repeat(12,1fr);gap:3px;min-width:0}
-.months button{height:34px;white-space:nowrap;position:relative;font-size:14px;min-width:0}
+.month-strip{display:flex;align-items:center;gap:clamp(4px,1cqw,12px);padding-bottom:19px;border-bottom:1px solid var(--stroke)}
+.month-strip .months{flex:1;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;min-width:0}
+.month-strip :where(.months button,.link){height:var(--control-height);white-space:nowrap;position:relative;font-size:clamp(12px,1.48cqw,14px);min-width:0;font-variant-numeric:tabular-nums}
+.month-strip .link{font-size:var(--control-font);min-width:50px}
 .months button:hover{background:var(--hover)}
-.months button.active{background:var(--selected);box-shadow:0 1px 4px #00000014,0 0 1px #0002;font-weight:600}
-.months button.active:after{content:"";position:absolute;height:3px;bottom:0;width:18px;background:var(--accent);border-radius:8px}
-.months [aria-current=date]:not(.active):after{content:"";width:4px;height:4px;background:var(--muted);position:absolute;bottom:0;border-radius:50%}
-.month-strip select,.month-options select{min-height:34px;height:34px;padding:.2em .6em;font-size:13px}
-.month-strip .link{font-size:13px;position:relative;min-width:50px;height:34px}
-.month-strip .link.active{background:var(--selected);color:var(--ink);font-weight:600;box-shadow:0 1px 4px #00000014,0 0 1px #0002}
-.month-strip .link.active:after{content:"";position:absolute;bottom:0;height:3px;width:18px;border-radius:8px;background:var(--accent)}
+.month-strip button.active{background:var(--selected);color:var(--ink);font-weight:600;box-shadow:var(--selection-shadow)}
+/* The current month and the selection share a single indicator and baseline. */
+.month-strip button:is(.active,[aria-current=date])::after{
+ content:"";position:absolute;bottom:0;left:50%;transform:translateX(-50%);
+ height:var(--indicator-size);border-radius:var(--indicator-size);width:18px;background:var(--accent)
+}
+.months button[aria-current=date]:not(.active)::after{width:var(--indicator-size);background:var(--reminder)}
+@media(forced-colors:active){
+ .month-strip button:is(.active,[aria-current=date])::after{forced-color-adjust:none;background:ButtonText}
+}
 .more-premieres{display:flex;margin:1.4em auto 0}
-.month-strip select{min-width:92px;font-weight:500}
-.month-options{gap:10px;padding:1.35em 0 .92em}
+.month-strip select{width:93px;flex:none;padding-left:12px}
+.month-options{gap:var(--control-gap);padding:18px 0 .92em}
 .month-filters{justify-content:flex-end;gap:inherit;margin-left:auto}
-#scoreLimit{display:inline-flex;align-items:center;gap:8px;min-height:34px;font-size:13px;white-space:nowrap;cursor:pointer;color:var(--secondary)}
+#scoreLimit{display:inline-flex;align-items:center;gap:8px;min-height:var(--control-height);font-size:var(--control-font);white-space:nowrap;cursor:pointer;color:var(--secondary)}
 #scoreLimit input{margin:0 5px 0 0;cursor:pointer}
-.month-options .segment button{font-size:13px;min-height:27px;padding:3px 14px}
-.month-search{display:flex;align-items:center;background:var(--surface);border:1px solid var(--stroke);border-bottom-color:var(--field-edge);border-radius:5px;height:34px;padding:0 .7em;gap:.5em;color:var(--secondary);width:clamp(160px,19vw,315px)}
-.month-search input{color:var(--ink);width:100%;min-width:0;border:none;outline:0;box-shadow:none;font-size:13px;background:transparent}
-.month-search:focus-within{border-bottom-color:var(--accent);box-shadow:inset 0 -1px var(--accent)}
-.month-search .ic,.month-sort .ic{width:16px;height:16px}
+.month-options .segment button{padding-inline:clamp(8px,1.2cqw,13px)}
+.month-search{width:clamp(150px,23cqw,260px)}
+#monthFilter,.month-sort select{width:124px}
+#monthFilter{padding-inline:8px;gap:4px}
 .month-sort{position:relative;display:flex;align-items:center}
-.month-sort .ic{position:absolute;left:10px;pointer-events:none}
-.month-sort select{padding-left:32px;min-width:124px}
+.month-sort .ic{position:absolute;left:10px;pointer-events:none;width:16px;height:16px;color:var(--secondary)}
+.month-sort select{padding-left:32px}
 .month-summary{font-variant-numeric:tabular-nums;padding-bottom:1.16em}
 .month-summary small{color:var(--secondary);font-size:12px}
-.month-warning{padding:.6em .85em;margin-bottom:1em;border:1px solid var(--stroke);border-radius:6px;color:var(--alert);background:var(--warning-bg)}
+.month-warning{padding:.6em .85em;margin-bottom:1em;border:1px solid var(--stroke);border-radius:var(--round);color:var(--alert);background:var(--warning-bg)}
 .month-warning button{margin-left:auto}
 .month-grid{grid-template-columns:repeat(auto-fill,minmax(clamp(138px,10.7vw,196px),1fr));row-gap:clamp(21px,2.2vw,36px)}
 .month-card{gap:8px;text-align:left}
@@ -37,6 +40,46 @@
 .month-card .tile-text small{font-size:12px;font-variant-numeric:tabular-nums}
 .month-card .month-mark{position:absolute;display:inline-flex;align-items:center;gap:.3em;left:.66em;top:.66em;background:#141414c9;color:#fff;backdrop-filter:blur(8px);border-radius:5px;padding:.26em .56em;font-size:11px}
 .month-mark .ic{width:13px;height:13px}
+/* The title-bar search is independent of the month and year filters. */
+:root[data-page=search] .page-head{min-height:37px;margin-bottom:1.25em}
+:root[data-page=search] .page-head>div{column-gap:1.1em}
+.search-brand{display:inline-flex;align-items:center;gap:.55em;font-weight:600}
+.search-brand img{width:1.4em;height:1.4em}
+.search-brand+.search-summary:not(:empty){border-left:1px solid var(--field-edge);padding-left:1em}
+.search-summary,.search-loading{font-size:13px;color:var(--secondary);font-variant-numeric:tabular-nums}
+.search-summary small{font-size:inherit}
+.search-source button{padding-inline:1em}
+.search-source img,.search-actions img{width:1.22em;height:1.22em}
+.search-actions{justify-content:center}
+.search-grid{grid-template-columns:repeat(5,minmax(0,1fr));row-gap:clamp(22px,2.2vw,40px)}
+.search-result{position:relative;min-width:0}
+.search-result .month-card{width:100%}
+.search-result .tile-text b{font-size:clamp(14px,1.04vw,17px);font-weight:400}
+.search-result .tile-text small{font-size:clamp(12px,.91vw,14px)}
+.search-result .badge,.search-result .month-mark{font-size:clamp(11px,.82vw,14px)}
+.search-wish{opacity:0;pointer-events:none;position:absolute;left:.66em;top:.66em;background:#141414c9;color:white;border-radius:5px;padding:.32em .6em;gap:.24em;font-size:12px;transition:opacity .14s,background-color .14s}
+.search-result:hover .search-wish,.search-wish:focus-visible{opacity:1;pointer-events:auto}
+.search-wish:hover{background:#141414ed}
+.search-wish .ic{width:1.1em;height:1.1em}
+.bangumi-search .month-warning{margin-top:1em}
+dialog[data-name=searchPreview]{width:min(490px,94vw)}
+dialog[data-name=searchPreview] .dialog-head{padding-block:1em .2em}
+dialog[data-name=searchPreview] .dialog-head h2{font-size:1em;font-weight:500;color:var(--secondary)}
+.search-preview{display:grid;grid-template-columns:32% minmax(0,1fr);gap:1.35em;align-items:start}
+.search-preview>div{display:flex;flex-direction:column;align-items:flex-start;gap:.5em;align-self:stretch;overflow-wrap:anywhere}
+.search-preview .site-rate{color:var(--rating);font-weight:600;display:inline-flex;align-items:center;gap:.3em}
+.search-preview .site-rate .ic{width:1.15em;height:1.15em;color:#ffa222}
+.search-preview .search-actions{margin-top:auto;justify-content:start;padding-top:.4em}
+@media(max-width:880px){
+ .search-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:710px){
+ .search-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:555px){
+ .search-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(pointer:coarse){.search-wish{display:none}}
 .premiere-preview .detail-main{padding-top:clamp(30px,6vh,74px);--portrait:clamp(192px,20.2vw,346px)}
 .preview-art{flex:none;max-width:100%}
 .premiere-preview .portrait{border:0;border-radius:11px;box-shadow:0 5px 24px #00000015,0 1px 2px #0002;max-width:100%}
@@ -52,7 +95,11 @@
 .premiere-air span{background:var(--hover);border-radius:4px;padding:.15em .62em;font-size:12px}
 .premiere-air .ic{width:16px;height:16px}
 .premiere-preview .credits{line-height:1.68;overflow-wrap:anywhere}
+.premiere-preview + .series-area{margin:clamp(28px,4.8vh,54px) var(--edge) 0;border-color:var(--stroke)}
+.premiere-preview + .series-area .series-row{margin-left:-4px;padding-inline:4px;scroll-padding-inline:4px}
+.premiere-preview + .series-area .tile{--shelf-width:clamp(131px,9.3vw,178px)}
 .preview-more{margin:clamp(28px,4.8vh,54px) var(--edge) 0;border-top:1px solid var(--stroke);padding:1.4em 0 2.8em;min-width:0}
+.series-area:not([hidden]) + .preview-more{margin-top:1em}
 .preview-more .shelf-row{margin-inline:0;padding-inline:0;scroll-padding:0}
 .preview-more .month-card .tile-text small{font-size:11px}
 .preview-more .month-card{--shelf-width:clamp(131px,9.3vw,178px)}

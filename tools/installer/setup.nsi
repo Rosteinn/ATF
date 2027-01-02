@@ -59,6 +59,9 @@ Var AppMutex
 Var LastVersion
 Var ExistingDir
 Var LaunchCtl
+Var AutoUpdate
+Var AutoRestart
+Var WaitCount
 
 Page custom IntroPage IntroLeave
 !define MUI_PAGE_HEADER_TEXT "正在安装 ATF"
@@ -153,6 +156,7 @@ FunctionEnd
 Function ${PREFIX}CheckClosed
   StrCpy $Problem ""
   IfFileExists "$INSTDIR\ATF.exe" 0 done
+  StrCpy $WaitCount 0
   retry:
   ; OPEN_EXISTING probes for an image lock without writing any data.
   System::Call 'kernel32::CreateFileW(w "$INSTDIR\ATF.exe",i 0x40000000,i 7,p 0,i 3,i 0,p 0)p.r0'
@@ -160,6 +164,14 @@ Function ${PREFIX}CheckClosed
     System::Call 'kernel32::CloseHandle(p r0)'
     StrCpy $Problem ""
     Return
+  ${EndIf}
+  ; The update was started by the closing app. Wait for the executable lock
+  ; to be released without killing a player or another ATF process.
+  ${If} $AutoUpdate == 1
+  ${AndIf} $WaitCount < 150
+    IntOp $WaitCount $WaitCount + 1
+    Sleep 200
+    Goto retry
   ${EndIf}
   StrCpy $Problem "无法更新正在使用的文件。请退出 ATF 和托盘进程，确认目录可写后重试。"
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$Problem" /SD IDCANCEL IDRETRY retry
@@ -193,6 +205,17 @@ Function .onInit
   ${EndIf}
   Call InitCommon
   StrCpy $IsUpdate 0
+  StrCpy $AutoUpdate 0
+  StrCpy $AutoRestart 0
+  ${If} ${Silent}
+    ${GetParameters} $0
+    ${If} $0 == "/S /ATFUPDATE /ATFRESTART"
+      StrCpy $AutoRestart 1
+      StrCpy $AutoUpdate 1
+    ${ElseIf} $0 == "/S /ATFUPDATE"
+      StrCpy $AutoUpdate 1
+    ${EndIf}
+  ${EndIf}
   StrCpy $DesktopChoice 0
   ${If} $ExistingDir != ""
     ${VersionCompare} "$LastVersion" "${VERSION}" $0
@@ -205,6 +228,20 @@ Function .onInit
     ${If} $OwnDesktop == 1
       IfFileExists "$DESKTOP\${TITLE}.lnk" 0 +2
         StrCpy $DesktopChoice 1
+    ${EndIf}
+  ${EndIf}
+  ${If} $AutoUpdate == 1
+    ; Never turn a scheduled update into a new installation or a downgrade.
+    ${VersionCompare} "$LastVersion" "${VERSION}" $0
+    ReadINIStr $1 "$INSTDIR\ATF-install.ini" "ATF" "Product"
+    ReadINIStr $2 "$INSTDIR\ATF-install.ini" "ATF" "Version"
+    ${If} $IsUpdate != 1
+    ${OrIf} $0 != 2
+    ${OrIf} $1 != "${APPID}"
+    ${OrIf} $2 != $LastVersion
+    ${OrIfNot} ${FileExists} "$INSTDIR\ATF.exe"
+      StrCpy $Problem "自动更新需要已安装的旧版 ATF。"
+      !insertmacro StopWith 23
     ${EndIf}
   ${EndIf}
   Call CheckWebView
@@ -534,6 +571,9 @@ Section "ATF"
   !insertmacro EachManagedFile RemoveOld
   !insertmacro DropEmpty "$NewDir"
   !insertmacro EndWork
+  ${If} $AutoRestart == 1
+    Exec '"$INSTDIR\ATF.exe"'
+  ${EndIf}
   SetErrorLevel 0
   Goto completed
   registration_failed:

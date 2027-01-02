@@ -40,7 +40,7 @@ export function finishDialog(dlg,w,settings){
  const file=w.files.find(v=>v.id===w.pendingFinish);
  if(!file)return;
  const data=`data-id="${w.id}" data-file="${file.id}"`;
- const sync=settings.bangumiSync&&w.kind==='anime'&&w.bangumiId;
+ const sync=!settings.bangumiMirror&&settings.bangumiSync&&w.kind==='anime'&&w.bangumiId;
  dlg.dialog('要加入已看完吗？',`<div class="finish-card">${poster(w,true)}<div><h3>${esc(showTitle(w))}</h3>
  <p>${w.kind==='movie'?'正片已播完。':'已播完最后一集 · '+esc(ep(w,file))}</p>
  ${sync?`<small>确认后，观看状态会同步到 Bangumi。${settings.bangumiPrivate?'仅自己可见。':''}</small>`:''}</div></div>`,

@@ -110,12 +110,44 @@ public sealed partial class LibraryStore : IDisposable
             return result;
         }
     }
-    Library Load(SqliteTransaction tx)
+    Library LoadState(SqliteTransaction? tx)
     {
         using var query=connection.CreateCommand();
         query.Transaction=tx;
         query.CommandText="SELECT body FROM state WHERE k='settings'";
-        var db=query.ExecuteScalar() is string s?Json.Read<Library>(s):new Library();
+        return query.ExecuteScalar() is string s?Json.Read<Library>(s):new Library();
+    }
+    void SaveState(SqliteTransaction tx,Library db)
+    {
+        using var cmd=connection.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="INSERT OR REPLACE INTO state(k,body) VALUES ('settings', $body)";
+        // Work rows have separate lifetime and change detection. Persist every other field.
+        var works=db.Works;
+        db.Works=new();
+        try{cmd.Parameters.AddWithValue("$body",Json.Write(db));}finally{db.Works=works;}
+        cmd.ExecuteNonQuery();
+    }
+    // Following public series links must not load or serialize every local episode and file.
+    internal Dictionary<string,RelationList> ReadRelations()
+    {
+        lock(gate)return LoadState(null).Relations;
+    }
+    internal void UpdateRelations(Action<Dictionary<string,RelationList>> edit)
+    {
+        lock(gate){
+            using var tx=connection.BeginTransaction();
+            var db=LoadState(tx);
+            edit(db.Relations);
+            SaveState(tx,db);
+            tx.Commit();
+        }
+    }
+    Library Load(SqliteTransaction tx)
+    {
+        var db=LoadState(tx);
+        using var query=connection.CreateCommand();
+        query.Transaction=tx;
         query.CommandText="SELECT body FROM works ORDER BY rowid";
         using var reader=query.ExecuteReader();
         while(reader.Read())db.Works.Add(Json.Read<Work>(reader.GetString(0)));
@@ -135,15 +167,10 @@ public sealed partial class LibraryStore : IDisposable
             }
             if(db.Works.SelectMany(w=>w.Files).GroupBy(v=>v.Path,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
                 throw new InvalidDataException("同一文件不能重复入库。");
+            SaveState(tx,db);
             using var cmd=connection.CreateCommand();
             cmd.Transaction=tx;
-            cmd.CommandText="INSERT OR REPLACE INTO state(k,body) VALUES ('settings', $body)";
             var body=cmd.Parameters.Add("$body",SqliteType.Text);
-            // Work rows have separate lifetime and change detection. Persist every other field.
-            var works=db.Works;
-            db.Works=new();
-            try{body.Value=Json.Write(db);}finally{db.Works=works;}
-            cmd.ExecuteNonQuery();
             // Load orders by rowid. Replacing a row silently moved edited items to the end.
             cmd.CommandText="INSERT INTO works(id,body) VALUES ($id,$body) ON CONFLICT(id) DO UPDATE SET body=excluded.body";
             var id=cmd.Parameters.Add("$id",SqliteType.Text);

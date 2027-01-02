@@ -242,6 +242,15 @@ internal sealed partial class MainForm
         if(File.Exists(Path.Combine(data,"detail.flag"))){
             await CheckFirstDetail(Wait,Eval);return;
         }
+        if(File.Exists(Path.Combine(data,"update.flag"))){
+            await CheckUpdatesWindow(Click,Wait,Eval);return;
+        }
+        if(File.Exists(Path.Combine(data,"search.flag"))){
+            await CheckSearch(Click,Wait,Eval);return;
+        }
+        if(File.Exists(Path.Combine(data,"mirror.flag"))){
+            await CheckMirror(Click,Wait,Capture,Eval);return;
+        }
         if(File.Exists(Path.Combine(data,"monthly.flag"))){
             await CheckMonthly(Click,Wait,Capture,Eval);return;
         }

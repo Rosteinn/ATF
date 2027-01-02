@@ -9,14 +9,28 @@ export {i};
 export const $=s=>document.querySelector(s);
 export const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const kinds={anime:'动漫',tv:'电视剧',movie:'电影'}, statuses=['无状态','待看','已看完','正在看','搁置','弃看'];
+// Bangumi stores completed as 2 and watching as 3. Only change their order in pickers.
+export const statusOptions=selected=>[0,1,3,2,4,5].map(n=>
+ `<option value="${n}"${n===selected?' selected':''}>${statuses[n]}</option>`).join('');
 export const providers={bgm:'Bangumi',tmdbMovie:'TMDB 电影',tmdbTv:'TMDB 剧集',maze:'TVmaze',kitsu:'Kitsu',local:'离线番剧索引'};
 export const pics={backdrop:'横图',poster:'封面',logo:'标题图'};
 export const kindIcon=k=>k==='tv'?'drama':k;
 export const act=(a,text,cls='secondary',ico='',extra='')=>`<button type="button" class="${cls}" data-act="${a}" ${extra}>${ico?i(ico):''}${text}</button>`;
 export const ico=(a,name,icon,extra='')=>act(a,'','icon-btn',icon,`title="${esc(name)}" aria-label="${esc(name)}" ${extra}`);
 export const opts=(map,selected)=>Object.entries(map).map(([key,name])=>`<option value="${esc(key)}" ${key==selected?'selected':''}>${esc(name)}</option>`).join('');
+// Keep the label plain when closed. Only the picker draws the current-year marker.
+export const yearOptions=(years,selected,current)=>years.map(n=>{
+ const marker=n===current?` aria-current="date" aria-label="${n} 年，今年"`:'';
+ return `<option value="${n}"${n===selected?' selected':''}${marker}>${n} 年</option>`;
+}).join('');
 export const badge=(text,cls='')=>`<span class="chip ${cls}">${esc(text)}</span>`;
 export const noLocalPlay=(cls='primary')=>act('play','无本地资源',cls+' play-unavailable','play','disabled');
+export const mirrorDisabled='disabled title="镜像网站仅提供公开资料，请在「设置 → 网络设置」切回 Bangumi 官方网站。"';
+export const reviewPaused=(w,s)=>!!s?.db?.settings?.bangumiMirror&&w?.kind==='anime';
+export function seriesMount(source,id){
+ return ['bgm','tmdbMovie','tmdbTv','maze'].includes(source)&&id?
+  '<section class="series-area" aria-label="系列作品" id="series" hidden></section>':'';
+}
 // The ID belongs to the subject. The account name always comes from the current session.
 export function bangumiName(s){
  const p=s.db.settings;
@@ -56,7 +70,7 @@ const statusTests={status:()=>true,queue:inQueue,done:w=>w.status===2,paused:w=>
 export const statusRoute=route=>Object.hasOwn(statusTests,route);
 export const needsLogin=c=>['expired','unreadable','changed'].includes(c?.state);
 export function rail(s){
- const current=s.route==='preview'?'premieres':s.route==='detail'?s.backTo||'home':s.route;
+ const current=s.lookup?.origin||(s.route==='preview'?'premieres':s.route==='detail'?s.backTo||'home':s.route);
  const nav=(key,icon=key)=>`<button data-go="${key}" title="${navNames[key]}" ${current===key?'class="active" aria-current="page"':''}>${i(icon)}<span>${navNames[key]}</span></button>`;
  const top=nav('home')+nav('premieres','calendar')+Object.keys(kinds).map(k=>nav(k,kindIcon(k))).join('');
  const watching=statusRoute(current);
@@ -156,9 +170,7 @@ function statusBar(s){
 }
 function managedItem(w,list){
  const title=esc(showTitle(w));
- const status=`<label class="status-select"><select data-watch-id="${w.id}" aria-label="更改《${title}》的观看状态">${
-  [3,1,2,4,5,0].map(n=>`<option value="${n}"${n===w.status?' selected':''}>${statuses[n]}</option>`).join('')
- }</select>${i('down')}</label>`;
+ const status=`<label class="status-select"><select data-watch-id="${w.id}" aria-label="更改《${title}》的观看状态">${statusOptions(w.status)}</select></label>`;
  const files=w.files.length?'本地 '+local(w).length+' 个文件':'暂无文件';
  if(list)return `<div class="status-entry status-row">
   <button class="list-item" data-open="${w.id}" title="${title}">${poster(w)}
@@ -169,6 +181,15 @@ function managedItem(w,list){
     <span class="tile-text"><b class="trim">${title}</b></span></button>
    <div class="status-meta"><small>${kinds[w.kind]}</small>${status}</div>
   </div>`;
+}
+export function searchSource(s){
+ const brand=bangumiTV+'Bangumi';
+ if(s.lookup?.origin==='premieres')return `<span class="search-brand">${brand}</span>`;
+ const bgm=s.lookup?.source==='bgm';
+ return `<div class="segment search-source" role="group" aria-label="搜索范围">
+  ${act('searchSource','本地片库',bgm?'':'active','',`data-value="local" aria-pressed="${!bgm}"`)}
+  ${act('searchSource',brand,bgm?'active':'','',`data-value="bgm" aria-pressed="${bgm}"`)}
+ </div>`;
 }
 export function library(s,plan){
  const k=s.route,db=s.db,category=k in kinds,history=k==='history',isStatus=statusRoute(k);
@@ -194,13 +215,14 @@ export function library(s,plan){
  const help=reset?'可以切换观看状态或作品类型。':history?'使用 PotPlayer 从 ATF 打开视频后，记录会显示在这里。':
   k==='search'?'试试原名、其他译名或标签。':s.filter?'切换筛选条件，看看其他作品。':'支持导入本地目录，也可以先添加想看的作品。';
  const empty=`<div class="empty">${i(category?kindIcon(k):history?'history':isStatus?'wish':'search')}
-  <h2>${history?'还没有播放记录':k==='search'?'没找到匹配的作品':k==='pending'?'暂时没有待确认的条目':'这里还没有作品'}</h2><p>${help}</p>
+  <h2>${history?'还没有播放记录':k==='search'?(s.search?'本地片库中没有匹配的作品':'本地片库还没有作品'):k==='pending'?'暂时没有待确认的条目':'这里还没有作品'}</h2><p>${help}</p>
   ${reset?act('resetStatus','查看全部作品','secondary'):s.filter?act('filter','清除筛选','secondary'):
+   k==='search'?`<div class="row wrap search-actions">${act('searchSource',bangumiTV+'在 Bangumi 搜索','primary','','data-value="bgm"')}${act('wish','加入待看','secondary','plus')}</div>`:
    history?'<button class="primary" data-go="home">返回首页</button>':isStatus?'':act('wish','加入待看','primary','plus',category?`data-kind="${k}"`:'')}</div>`;
  const manualTip=manual?'<small class="manual-tip">拖动作品或按 Alt + ↑ / ↓ 调整顺序</small>':'';
- const totals=`<small>${works.length} 部作品　·　${countFiles} 个可用视频${k==='search'?'　·　“'+esc(s.search)+'”':''}</small>`;
+ const totals=`<small${k==='search'?' aria-live="polite"':''}>${works.length} 部作品　·　${countFiles} 个可用视频</small>`;
  return `<div class="page${manual?' manual-order':''}${isStatus?' status-page':''}">
- ${isStatus?statusBar(s):`<div class="page-head"><div>${totals}${manualTip}</div>
+ ${isStatus?statusBar(s):`<div class="page-head"><div${k==='search'?' class="row wrap"':''}>${k==='search'?searchSource(s):''}${totals}${manualTip}</div>
   ${history?`<button class="secondary" data-go="annual">${i('chart')}年度观影统计</button>`:
    act('add','导入视频','secondary','plus',category?`data-kind="${k}"`:'')}</div>`}
  ${!history&&(full||isStatus)?`<div class="page-tools"><div class="segment" role="group" aria-label="${isStatus?'作品类型':'观看状态'}">${buttons}</div>

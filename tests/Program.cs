@@ -45,6 +45,11 @@ public static partial class Checks
                 ParseNames();AbsoluteEpisodeChecks();TestLibrary();ManualOrder();ViewingChecks();BackupChecks();await DownloadChecks();
                 Console.WriteLine($"PASS · {count} local library assertions");return 0;
             }
+            if(args.Contains("--mirror-only")){
+                await BangumiNetworkChecks();
+                await NetworkSitesChecks();
+                Console.WriteLine($"PASS · {count} mirror assertions");return 0;
+            }
             if(args.Contains("--sync-only")){
                 await BangumiChecks();
                 Console.WriteLine($"PASS · {count} Bangumi assertions");return 0;
@@ -69,6 +74,20 @@ public static partial class Checks
                 await ArtworkMatchingChecks();
                 Console.WriteLine($"PASS · {count} cross-provider assertions");return 0;
             }
+            if(args.Contains("--update-live")){
+                await LiveUpdateCheck();
+                Console.WriteLine($"PASS · {count} live update checks");return 0;
+            }
+            if(!args.Contains("--search-only"))await UpdateChecks();
+            if(args.Contains("--update-only")){
+                Console.WriteLine($"PASS · {count} update checks");return 0;
+            }
+            await BangumiSearchChecks();
+            if(args.Contains("--search-only")){
+                Console.WriteLine($"PASS · {count} Bangumi search assertions");return 0;
+            }
+            await BangumiNetworkChecks();
+            await NetworkSitesChecks();
             await PremiereChecks(args.Contains("--premieres"));
             if(args.Contains("--premieres-only")){
                 Console.WriteLine($"PASS · {count} premiere assertions · {output}");return 0;

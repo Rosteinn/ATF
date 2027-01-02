@@ -13,8 +13,9 @@ internal sealed partial class MainForm
         await click("#accounts");await wait("document.querySelector('#accountHeading')");
         await Task.Delay(100);await capture("accounts");
         await click("[data-act=network]");
-        await click("[data-act=testSources]");
-        await wait("document.querySelectorAll('#netResults .row').length===4");
+        await wait("document.querySelector('#netResults [data-probe=bgm]')");
+        await click("#netResults [data-probe=bgm]");
+        await wait("document.querySelector('#netResults [data-probe=bgm]')?.getAttribute('aria-busy')==='false'");
         Note(await Eval("document.querySelector('#netResults').innerText"));
         await capture("network");
         await click("#modal [data-act=close]");

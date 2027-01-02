@@ -1,13 +1,15 @@
 import {request,tintCaption,enableCaptionBack,preferenceWrites} from './bridge.js';
 import {createFrost} from './frost.js';
-import {$,i,esc,act,kinds,statuses,statusRoute,selected,rail,home,library,navNames,needsLogin,bangumiIdentity} from './views.js';
+import {$,i,esc,act,kinds,statuses,statusRoute,selected,rail,home,library,navNames,needsLogin,bangumiIdentity,reviewPaused} from './views.js';
 import {detail} from './detail.js';
+import {needsCalendar} from './calendar.js';
 import {primeDetailPaint,primeDetailText,bindBackdropHint} from './detail-ready.js';
 import {warmInterface} from './startup.js';
 import {prepareDisplayCache} from './display-cache.js';
 import {fileProgress,finishDialog,reviewOffer} from './viewing.js';
 import {mountSeries,seriesAction,closeSeries,seriesSnapshot} from './series.js';
-import {newMonth,premieres,monthResults,appendPremieres,refreshPremiereCards,premierePreview,selectedPremiere,withSchedule} from './premieres.js';
+import {newMonth,premieres,monthResults,appendPremieres,acceptPremieres,refreshPremiereCards,premierePreview,showPreviewPoster,selectedPremiere,previewSource,previewArgs,withSchedule} from './premieres.js';
+import {lookupFor,searchReader,bangumiResults,searchPreview} from './search.js';
 import {queryFor} from './resources.js';
 import {annual,wall} from './collection.js';
 import {journal} from './journal.js';
@@ -19,10 +21,11 @@ import {Trail,bindTravel,shelfPositions,restoreShelves} from './navigation.js';
 import {originOf,transition,changeTarget,deferTravel,whenSettled,isDetail,duration,bindMotion} from './motion.js';
 import {bindSortMenu,bindReorder} from './sorting.js';
 import {inspectGraphics} from './graphics.js';
-import {networkDialog,testSources} from './network.js';
+import {networkDialog,bindNetworkPrompt,mirrorConsent} from './network.js';
 import {openGallery,galleryAction} from './gallery.js';
 import * as dlg from './dialogs.js';
 import {openReview} from './review.js';
+import {paintUpdate} from './updates.js';
 const modal=dlg.modal,view=$('#view'),side=$('#side');
 tintCaption('',0,matchMedia('(prefers-color-scheme: dark)').matches);
 const frost=createFrost(view,tintCaption);
@@ -31,6 +34,7 @@ let job=null,notifyTimer=null,searchTimer=null,candidate=null,results=[],searchV
 const trail=new Trail();
 let releaseWarmup=()=>{};
 const state={db:null,route:'home',id:'',filter:'',layout:'grid',search:'',selected:{},expanded:false,backTo:'',originRow:null};
+const resetNetworkPrompt=bindNetworkPrompt(state);
 bindMotion();
 bindShelfDrag(view,state);
 bindBackdropHint(view,state);
@@ -38,6 +42,42 @@ const work=()=>state.db?.works.find(w=>w.id===state.id);
 const file=()=>work()&&selected(work(),state);
 const val=id=>$('#'+id)?.value??'';
 
+const searches=searchReader(request,lookup=>{
+ whenSettled().then(()=>{
+  if(state.route==='search'&&state.lookup===lookup)render();
+ }).catch(error);
+});
+function openSearch(){
+ if(isDetail(state.route)||state.route==='search'||state.route==='wall'&&state.immersive)showSearch();
+ else go('search','','',null,{instant:true});
+}
+function submitSearch(source,refresh=false){
+ clearTimeout(searchTimer);
+ const q=val('search').trim();
+ if(state.route!=='search'&&!q)return;
+ // Enter can refresh an old page, including results that have left the local session cache.
+ if(refresh&&q&&state.route==='search'&&state.lookup?.source==='bgm'&&state.lookup.query===q){
+  if(!state.lookup.loading){
+   state.lookup.page=null;state.lookup.error='';
+   render(0);
+  }
+  return;
+ }
+ go('search','',q,null,{source,instant:true});
+}
+function clearSearch(){
+ if(state.route!=='search'||!val('search'))return endSearch();
+ $('#search').value='';
+ submitSearch();$('#search').focus();
+}
+function searchLabel(){
+ const online=state.route==='premieres'||state.route==='search'&&state.lookup?.source==='bgm';
+ const field=$('#search');
+ field.placeholder=online?'搜索 Bangumi 动画':'搜索作品、原名或标签';
+ field.setAttribute('aria-label',online?'搜索 Bangumi 动画':'搜索本地片库');
+ $('#find').title=field.getAttribute('aria-label')+' (Ctrl + K)';
+ $('#endSearch').setAttribute('aria-label',state.route==='search'&&field.value?'清空搜索':'关闭搜索');
+}
 function showSearch(show=true){
  if(show&&state.route==='wall'&&state.immersive){state.immersive=false;render()}
  const field=$('.search');
@@ -51,10 +91,46 @@ function endSearch(){
 function accountSettings(){
  go('settings','','',null,{after:()=>$('#accountHeading')?.scrollIntoView({block:'start'})});
 }
+function networkSettings(){
+ const focus=()=>$('#networkHeading')?.scrollIntoView({block:'start'});
+ if(state.route==='settings')focus();else go('settings','','',null,{after:focus});
+}
+let switchingNetwork=false;
+async function switchNetwork(mirror){
+ if(switchingNetwork||!!state.db.settings.bangumiMirror===mirror)return;
+ switchingNetwork=true;
+ try{
+  await request('bangumiNetwork',{mode:mirror?'mirror':'official',confirmed:mirror});
+  resetNetworkPrompt();
+  if(modal.open&&modal.dataset.name==='mirrorConsent')close();
+  state.db.settings.bangumiMirror=mirror;
+  // Keep the selected period and filters. A failed public read can resume, but never
+  // replay an account request or forward a local library search to the new host.
+  if(monthTask){monthTask.req.cancel();monthTask=null;state.monthBusy=false}
+  searches.cancel();
+  for(const page of [state,...trail.past,...trail.future]){
+   // A preview still needs its original card. Reload the catalogue on next entry.
+   if(page.premieres)page.premieres.reloadSource=true;
+   if(page.route==='search'&&page.lookup){
+    const retry=page===state&&page.lookup.source==='bgm'&&
+      (!page.lookup.page||page.lookup.error);
+    // Don't silently resend terms from earlier searches to a new host.
+    const ask=page.lookup.source==='bgm'&&page.lookup.query&&!retry;
+    page.lookup={...page.lookup,page:null,loading:false,error:ask?'访问方式已更改，点击重试可重新搜索。':''};
+   }
+   if(page.series?.error)page.series=null;
+  }
+  await load();
+  notice(mirror?'已切换到镜像网站。个人功能已暂停，观看记录仅保存在本机。':'已切换到 Bangumi 官方网站。',5300);
+  if(mirror&&state.calendarError&&state.route==='home'){
+   state.calendarError=false;updateCalendar().catch(error);
+  }
+ }finally{switchingNetwork=false}
+}
 function showConnections(accounts){
  if(!state.db||!accounts)return;
- state.accounts=accounts;state.bangumi=!!accounts.bgm?.usable;state.tmdb=!!accounts.tmdb?.usable;
- const invalid=['bgm','tmdb'].filter(k=>needsLogin(accounts[k]));
+ state.accounts=accounts;state.bangumi=!state.db.settings.bangumiMirror&&!!accounts.bgm?.usable;state.tmdb=!!accounts.tmdb?.usable;
+ const invalid=['bgm','tmdb'].filter(k=>(k!=='bgm'||!state.db.settings.bangumiMirror)&&needsLogin(accounts[k]));
  $('#accounts')?.classList.toggle('session-issue',!!invalid.length);
  const box=$('#connectionAlert');
  box.hidden=!invalid.length;
@@ -71,40 +147,17 @@ function showConnections(accounts){
 window.addEventListener('connections',e=>{
  if(JSON.stringify(e.detail)!==JSON.stringify(state.accounts))showConnections(e.detail);
 });
-let validating=null,lastCheck=0;
-async function validate(provider='',manual=false){
- if(validating)return validating;
- if(!provider&&!state.accounts?.bgm?.saved&&!state.accounts?.tmdb?.saved){
-  if(manual)notice('尚未连接需要验证的服务。TVmaze 可以直接使用。');return;
- }
- const targets=provider?[provider]:['bgm','tmdb'].filter(k=>state.accounts[k]?.saved);
- lastCheck=Date.now();
- validating=(async()=>{
-   const button=$('#checkAll');
-   if(button){button.disabled=true;button.textContent='正在验证…'}
-   try{
-     const res=await request('checkConnections',{provider});
-     showConnections(res);
-     if(state.route==='settings'||state.route==='detail'&&!modal.open)await load();
-     if(targets.includes('bgm')&&res.bgm?.state==='active')await suggestBangumi();
-     if(manual)notice(targets.map(k=>(k==='bgm'?'Bangumi':'TMDB')+' '+res[k].message).join('　'),5600);
-   }finally{
-     if(button){button.disabled=false;button.textContent='检查登录状态'}
-     validating=null;
-   }
- })();
- return validating;
+// Only the account's own "验证" button triggers a standalone credential check.
+// Actual sync operations still confirm the owner immediately before writing.
+async function validate(provider){
+ if(!['bgm','tmdb'].includes(provider)||!state.accounts?.[provider]?.saved||
+    provider==='bgm'&&state.db.settings.bangumiMirror)return;
+ const res=await request('checkConnections',{provider});
+ showConnections(res);
+ if(state.route==='settings'||state.route==='detail'&&!modal.open)await load();
+ if(provider==='bgm'&&res.bgm?.state==='active')await suggestBangumi();
+ notice((provider==='bgm'?'Bangumi':'TMDB')+' '+res[provider].message,5600);
 }
-function checkIfDue(){
- if(state.db&&!document.hidden&&Date.now()-lastCheck>5*60*1000)validate().catch(error);
-}
-window.addEventListener('focus',checkIfDue);
-window.addEventListener('online',()=>{
- if(state.db&&!document.hidden&&Object.values(state.accounts??{}).some(a=>a?.saved&&a.state==='offline'))
-   validate().catch(error);
-});
-document.addEventListener('visibilitychange',checkIfDue);
-setInterval(()=>{if(!document.hidden)validate().catch(error)},20*60*1000);
 function placeMenu(id,anchor){
  const popup=$(id);
  const place=()=>{
@@ -157,7 +210,7 @@ function error(e){
 function close(){if(modal.open)modal.close()}
 function current(){
  const {route,id,filter,search,backTo,expanded,originRow,layout,activeSlide,latest}=state;
- return {route,id,filter,search,backTo,expanded,originRow,layout,activeSlide,latest,immersive:state.immersive,
+ return {route,id,filter,search,lookup:state.lookup,backTo,expanded,originRow,layout,activeSlide,latest,immersive:state.immersive,
    ...(['premieres','preview'].includes(route)&&state.premieres?{premieres:{...state.premieres}}:{}),
    series:seriesSnapshot(),
    selectedFile:state.selected[id],scroll:view.scrollTop,rows:shelfPositions(view)};
@@ -198,15 +251,18 @@ function render(scroll=view.scrollTop,rows=shelfPositions(view),series){
  closePremiereMenu();
  if(state.route==='detail'&&!work()){state.route='home';state.id=''}
  $('#heading').textContent=statusRoute(state.route)?navNames.status:navNames[state.route]||'主页';
+ $('#mirrorLink').hidden=!state.db.settings.bangumiMirror;
  document.documentElement.dataset.page=isDetail(state.route)?'detail':state.route;
  document.documentElement.classList.toggle('wall-mode',state.route==='wall'&&!!state.immersive);
  document.documentElement.dataset.motion=state.db.settings.motion?'yes':'no';
  document.documentElement.dataset.style=state.db.settings.motionStyle||'soft';
  syncBack();
  renderHomeSize();
+ searchLabel();
  side.innerHTML=rail(state);
  const page=state.route==='detail'?detail(withSchedule(work(),state),state):state.route==='settings'?settings(state):
     state.route==='premieres'?premieres(state):state.route==='preview'?premierePreview(state):
+    state.route==='search'&&state.lookup?.source==='bgm'?bangumiResults(state):
     state.route==='home'?home(state):state.route==='wall'?wall(state):state.route==='annual'?annual(state):library(state,plan);
  view.innerHTML=page;
  releaseLibrary=mountLibraryWindow(view,plan,scroll);
@@ -216,9 +272,11 @@ function render(scroll=view.scrollTop,rows=shelfPositions(view),series){
  bindHome(view,state);
  mountSeries(state,work(),series);
  mountPremieres();
+ searches.mount(state);
  if(state.route==='detail')hydrateSeriesEntry(work());
  restoreShelves(view,rows);
  view.scrollTop=scroll;
+ previousTop=view.scrollTop;
  frost(state,parseInt(document.documentElement.style.getPropertyValue('--scene-time'))||duration(state.db.settings,'detail',state.route));
 }
 const hydrated=new Set();
@@ -239,10 +297,11 @@ function display(dest,direction,options={}){
   if(state.route!==dest.route||state.id!==dest.id)state.revealed=null;
   Object.assign(state,values);
   if(dest.route==='detail'&&selectedFile!==undefined)state.selected[dest.id]=selectedFile;
-  $('#search').value=dest.search;
+  if(dest.route!=='search'||val('search').trim()!==dest.search)$('#search').value=dest.search;
   if(dest.route!=='search')showSearch(false);
   else if($('.search').hidden)showSearch();
   render(scroll,rows,series);
+  if(dest.route==='home'||dest.route==='detail')updateCalendar().catch(error);
   options.after?.();
  },direction<0,options.instant||dest.route===state.route&&dest.id===state.id,options.sourceCover);
 }
@@ -251,10 +310,11 @@ function go(route,id='',q='',card=null,options={}){
  changeTarget();
  close();clearTimeout(searchTimer);
  const same=state.route===route&&state.id===id;
+ const lookup=route==='search'?lookupFor(state,q,options.source):isDetail(route)?state.lookup:null;
  if(!same&&!options.replace)trail.save(current());
  else if(options.replace)trail.future.length=0;
- else if(route==='search'&&state.search!==q)trail.future.length=0;
- display({route,id,search:q,filter:'',expanded:false,immersive:false,
+ else if(route==='search'&&state.lookup!==lookup)trail.future.length=0;
+ display({route,id,search:q,lookup,filter:'',expanded:false,immersive:false,
   originRow:options.replace||same?state.originRow:originOf(card),
   backTo:isDetail(route)?(isDetail(state.route)?state.backTo:state.route):'',scroll:0,rows:[]},1,options);
 }
@@ -305,6 +365,7 @@ async function load(scroll,quickWish=false){
  for(const merge of merges)merge(snap.db.settings);
  Object.assign(state,snap);
  if(!quickWish||!refreshPremiereCards(view,state))render(scroll);
+ else if(state.route==='preview')mountSeries(state,work());
  cacheDisplay(state.db);
 }
 async function change(cmd,args={},text='',leave=true){
@@ -368,7 +429,7 @@ window.addEventListener('playback',async({detail:data})=>{
 });
 async function suggestBangumi(){
  const p=state.db.settings;
- if(modal.open||!p.bangumiUser||p.bangumiPrompted||p.bangumiSync||state.accounts?.bgm?.state!=='active')return;
+ if(modal.open||p.bangumiMirror||!p.bangumiUser||p.bangumiPrompted||p.bangumiSync||state.accounts?.bgm?.state!=='active')return;
  p.bangumiPrompted=true;
  dlg.offerBangumi(state);
  await request('settings',{bangumiPrompted:true,user:p.bangumiUser});
@@ -377,14 +438,14 @@ const flushing=new Map();
 async function flushStatus(id,quickWish=false){
  const entry=state.db.works.find(w=>w.id===id);
  const rev=entry?.pendingBangumi?.revision;
- if(!rev||!state.db.settings.bangumiSync||flushing.get(id)===rev)return;
+ if(!rev||state.db.settings.bangumiMirror||!state.db.settings.bangumiSync||flushing.get(id)===rev)return;
  if(!entry.bangumiId){notice('已在本机保存。匹配 Bangumi 条目后会继续同步。');return}
  flushing.set(id,rev);
  try{
   const report=await request('syncBangumi',{id});
   if(flushing.get(id)!==rev)return;
    await load(undefined,quickWish);
-  if(!state.db.settings.bangumiSync)return;
+  if(state.db.settings.bangumiMirror||!state.db.settings.bangumiSync)return;
   if(report.messages.length)notice(report.messages.join(' ')+(report.pending?' 启动或重新扫描时会重试。':''),6700);
   else if(report.synced&&state.id===id)notice('观看状态已同步到 Bangumi。');
  }finally{if(flushing.get(id)===rev)flushing.delete(id)}
@@ -416,17 +477,19 @@ async function runJob(cmd,args,label){
 }
 async function refresh(force=false,quiet=false){
  if(!state.db.works.length||!state.db.settings.fetchMetadata&&!state.bangumi)return;
- const report=await runJob('refresh',{force},'同步片库');
+ const report=await runJob('refresh',{force,incremental:quiet},'同步片库');
  if(report.updated||report.synced||report.messages.length||report.pending)await load();
  if(report.messages.length&&(!quiet||state.db.works.some(w=>w.pendingBangumi)))notice(report.messages.join(' '),7200);
- else if(!quiet&&(force||report.updated||report.synced))notice(`已更新 ${report.updated} 部作品资料，${state.db.settings.bangumiSync?'同步':'读取'} ${report.synced} 部观看进度。`);
+ else if(!quiet&&(force||report.updated||report.synced))notice(state.db.settings.bangumiMirror?
+  `已更新 ${report.updated} 部作品资料。镜像模式下已暂停 Bangumi 自动匹配和同步。`:
+  `已更新 ${report.updated} 部作品资料，${state.db.settings.bangumiSync?'同步':'读取'} ${report.synced} 部观看进度。`);
 }
 let calendarTask=null,calendarDate=new Date().toDateString();
 function checkCalendarDate(){
  if(!state.db||document.hidden)return;
  const today=new Date().toDateString();
  if(calendarDate===today)return;
- calendarDate=today;state.day=null;
+ calendarDate=today;state.day=null;state.calendarError=false;
  if(['home','detail','annual','premieres','preview'].includes(state.route))Promise.resolve(whenSettled()).then(()=>render()).catch(error);
  updateCalendar().catch(error);
 }
@@ -435,7 +498,7 @@ window.addEventListener('focus',checkCalendarDate);
 setInterval(checkCalendarDate,60000);
 async function updateCalendar(force=false){
  if(calendarTask)return calendarTask;
- if(!force&&(!state.db.settings.fetchMetadata||!state.db.works.some(w=>w.kind==='anime'&&w.bangumiId)))return;
+ if(!force&&(document.hidden||state.calendarError||!needsCalendar(state)))return;
  calendarTask=(async()=>{
    try{
     const before=state.db.calendar?.updated;
@@ -451,38 +514,64 @@ async function updateCalendar(force=false){
  return calendarTask;
 }
 const changedFolders=new Set();
-let monthTask;
-const yearMore=new IntersectionObserver(entries=>{
- if(entries.some(e=>e.isIntersecting&&e.target.isConnected)&&state.route==='premieres')appendPremieres(view,state);
-},{root:view,rootMargin:'640px 0px'});
-function observePremieres(){
- yearMore.disconnect();
- const more=view.querySelector('.more-premieres');
- if(more)yearMore.observe(more);
+let monthTask,previousTop=0;
+function morePremieres(){
+ if(monthTask||state.route!=='premieres')return;
+ const offset=appendPremieres(view,state);
+ if(offset)return readMonth(false,offset);
 }
+function displayMonthBatch(list,extend){
+ const grid=extend&&list.querySelector('.month-grid');
+ if(!grid){list.innerHTML=monthResults(state);return}
+ // Keep loaded posters in place. Build the next list in an inert template so
+ // images from previous batches aren't requested again when the ranking changes.
+ const template=document.createElement('template');
+ template.innerHTML=monthResults(state);
+ const next=template.content.querySelector('.month-grid');
+ if(!next){list.replaceChildren(template.content);return}
+ const prior=new Map([...grid.children].map(card=>[card.dataset.subject,card]));
+ let cursor=grid.firstElementChild;
+ for(const fresh of [...next.children]){
+  const card=prior.get(fresh.dataset.subject)||fresh;
+  if(card!==cursor)grid.insertBefore(card,cursor);
+  cursor=card.nextElementSibling;
+ }
+ while(cursor){const orphan=cursor;cursor=cursor.nextElementSibling;orphan.remove()}
+ while(grid.previousSibling)grid.previousSibling.remove();
+ while(grid.nextSibling)grid.nextSibling.remove();
+ while(next.previousSibling)grid.before(template.content.firstChild);
+ while(next.nextSibling)grid.after(template.content.lastChild);
+}
+// Require downward movement. A short or filtered page must never trigger an
+// automatic chain of requests just because its footer stays in the viewport.
+view.addEventListener('scroll',()=>{
+ const top=view.scrollTop,down=top>previousTop;
+ previousTop=top;
+ if(!down||state.route!=='premieres'||monthTask||state.premieres.moreError||state.premieres.error||state.premieres.page?.warning)return;
+ if(view.scrollHeight-top-view.clientHeight<640)morePremieres();
+},{passive:true});
 function mountPremieres(){
- observePremieres();
  const p=state.premieres;
  if(monthTask&&(state.route!=='premieres'||monthTask.period!==p)){
   monthTask.req.cancel();monthTask=null;state.monthBusy=false;
  }
  if(state.route!=='premieres'||monthTask)return;
  const age=Date.now()-Date.parse(p.page?.updated);
- if(p.page?.complete&&age>=0&&age<(p.page.items.length?6:1)*3600000)return;
+ if((p.page?.complete||p.page?.nextOffset)&&age>=0&&age<(p.page.items.length?6:1)*3600000)return;
  if((p.error||p.page&&(p.page.complete||p.page.warning))&&Date.now()-p.requested<300000)return;
  readMonth(false).catch(error);
 }
-async function readMonth(force){
+async function readMonth(force,offset=0){
  if(monthTask||state.route!=='premieres')return;
  const p=state.premieres;
- p.error='';p.requested=Date.now();state.monthBusy=true;
- p.progress='';
- const req=request('premieres',{year:p.year,month:p.month,force},update=>{
+ p.error='';p.moreError='';p.requested=Date.now();state.monthBusy=true;
+ p.progress=offset?'正在加载更多…':'';
+ const req=request('premieres',{year:p.year,month:p.month,force,offset},update=>{
   if(monthTask?.req!==req||state.route!=='premieres'||state.premieres!==p)return;
   p.progress=update.total?'正在加载全年 · '+update.current+' / '+update.total:'正在更新全年';
   if(update.preview&&!p.page){
    p.page=update.preview;
-   $('#monthResults').innerHTML=monthResults(state);observePremieres();
+   $('#monthResults').innerHTML=monthResults(state);
   }
   const info=$('#catalogueProgress');
   if(info)info.textContent=p.progress;
@@ -491,11 +580,17 @@ async function readMonth(force){
  const button=$('.month-strip [data-act=refreshMonth]');
  if(button)button.disabled=true;
  const results=$('#monthResults');
- if(force&&results){results.innerHTML=monthResults(state);observePremieres()}
+ if(force&&results)results.innerHTML=monthResults(state);
+ if(offset){
+  const more=view.querySelector('.more-premieres');
+  if(more){more.disabled=true;more.textContent='加载中…'}
+  const info=$('#catalogueProgress');
+  if(info)info.textContent=p.progress;
+ }
  try{
   const data=await req;
-  if(monthTask?.req===req&&data.year===p.year&&data.month===p.month)p.page=data;
- }catch(e){if(monthTask?.req===req)p.error=e.message}
+  if(monthTask?.req===req)acceptPremieres(p,data,offset);
+ }catch(e){if(monthTask?.req===req)p[offset?'moreError':'error']=e.message}
  finally{
   if(monthTask?.req===req){
    monthTask=null;state.monthBusy=false;p.progress='';
@@ -503,7 +598,8 @@ async function readMonth(force){
     const refresh=$('.month-strip [data-act=refreshMonth]');
     if(refresh)refresh.disabled=false;
     const list=$('#monthResults');
-    if(list){list.innerHTML=monthResults(state);observePremieres()}
+    if(list)displayMonthBatch(list,offset>0);
+    previousTop=view.scrollTop;
    }
   }
  }
@@ -521,7 +617,7 @@ function selectPeriod(year,month){
 }
 function refreshMonthRows(){
  state.premieres.shown=0;
- $('#monthResults').innerHTML=monthResults(state);view.scrollTop=0;observePremieres();
+ $('#monthResults').innerHTML=monthResults(state);view.scrollTop=0;
 }
 function refineMonth(key,value){
  if(state.route!=='premieres')return;
@@ -558,7 +654,7 @@ function showPremiereMenu(card,ev){
  const marked=existing&&existing.status!==0;
  wishPremiere.disabled=!!marked||addingPremieres.has(card.dataset.subject);
  wishPremiere.innerHTML=i('wish')+(marked?'已标记为「'+statuses[existing.status]+'」':'加入待看');
- wishTarget={card,subject:card.dataset.subject,period:state.premieres};
+ wishTarget={card,subject:card.dataset.subject,period:previewSource(state)};
  const rect=card.getBoundingClientRect();
  const keyboard=ev.button!==2||(!ev.clientX&&!ev.clientY);
  const x=keyboard?rect.left+12:ev.clientX,y=keyboard?rect.top+12:ev.clientY;
@@ -571,36 +667,36 @@ function showPremiereMenu(card,ev){
 wishPremiere.addEventListener('click',()=>{
  const target=wishTarget;
  closePremiereMenu();
- if(!target||modal.open||state.premieres!==target.period||!view.contains(target.card)||
+ if(!target||modal.open||previewSource(state)!==target.period||!view.contains(target.card)||
     target.card.dataset.subject!==target.subject)return;
  addPremiere(target.subject,true).catch(error);
 });
 let wishQueue=Promise.resolve();
 async function addPremiere(subject,quick=false,confirmed=false){
- const p=state.premieres;
- const m=p?.page?.items.find(e=>e.subject.id===Number(subject))?.subject;
- if(!m||addingPremieres.has(subject)||!['preview','premieres'].includes(state.route))return;
+ const p=previewSource(state);
+ const m=selectedPremiere(state,subject)?.subject;
+ if(!m||addingPremieres.has(subject)||!['preview','premieres','search'].includes(state.route))return;
+ if(state.route==='search'&&p.source!=='bgm')return;
  if(!quick&&(state.route!=='preview'||state.id!==subject))return;
- if(!confirmed&&state.db.settings.bangumiSync&&!state.db.settings.bangumiPrivate){
-  dlg.ask('将《'+m.title+'》加入待看？','<p>已开启 Bangumi 自动同步，新收藏可能公开可见。已有收藏将保留原有状态。</p>',
-   'confirmPremiere',`data-value="${m.id}" data-quick="${quick}"`,'加入待看');
-  return;
- }
+ if(!confirmed&&dlg.askPublicWish(state.db.settings,m.title,'confirmPremiere',
+  `data-value="${m.id}" data-quick="${quick}"`))return;
+ const skipWishPromptFor=confirmed?dlg.skipWishPromptFor():'';
  addingPremieres.add(subject);
  try{
   // Serialize local writes and their snapshots, not the network sync that follows.
   const save=wishQueue.then(async()=>{
-   const result=await request('addPremiere',{subjectId:m.id,year:p.year,month:p.month});
+   const result=await request('addPremiere',{...previewArgs(p,m.id),skipWishPromptFor});
    if(confirmed&&modal.open&&modal.querySelector('[data-act=confirmPremiere]')?.dataset.value===subject)close();
+   if(modal.open&&modal.dataset.name==='searchPreview'&&modal.querySelector('[data-act=quickSearchWish]')?.dataset.value===subject)close();
    await load(undefined,quick);
    return result;
   });
   wishQueue=save.catch(()=>{});
   const result=await save;
-  if(!quick&&state.route==='preview'&&state.id===subject&&state.premieres===p){
+  if(!quick&&state.route==='preview'&&state.id===subject&&previewSource(state)===p){
    go('detail',result.id,'',null,{replace:true});
   }
-  notice(result.created?'《'+m.title+'》已加入待看。':'已在片库中，原有状态和进度保持不变。');
+  notice(result.created?'《'+m.title+'》'+(state.db.settings.bangumiMirror?'已加入本地待看。':'已加入待看。'):'已在片库中，原有状态和进度保持不变。');
   if(result.created)await flushStatus(result.id,quick);
  }finally{addingPremieres.delete(subject)}
 }
@@ -612,18 +708,24 @@ function handleFolderChanges(){
   if(job||processingFolders||modal.open){handleFolderChanges();return}
   processingFolders=true;
   try{
+   let newMedia=false;
    for(const id of [...changedFolders]){
     changedFolders.delete(id);
     if(!state.db.roots.some(r=>r.id===id&&!r.singleFile))continue;
     const before=state.db.works.flatMap(w=>w.files).filter(f=>f.root===id&&!f.missing);
     const result=await runJob('watchScan',{id},'检查新增视频');
     await load();
+    const paths=new Set(before.map(f=>f.path));
+    if(result.created||result.videos>before.length||
+       state.db.works.some(w=>w.files.some(f=>f.root===id&&!f.missing&&!paths.has(f.path))))newMedia=true;
     if(result.warnings.length)notice(result.warnings.join(' '),6500);
     else if(result.created||result.videos>before.length||result.subs>before.reduce((n,v)=>n+v.subs.length,0))
      notice(`已更新媒体位置 · 新增 ${result.created} 部作品，${Math.max(0,result.videos-before.length)} 个视频`);
    }
-   if(!job)await refresh(false,true);
-   updateCalendar().catch(error);
+   if(newMedia){
+    if(!job)await refresh(false,true);
+    updateCalendar().catch(error);
+   }
   }catch(e){notice(e.message,6000)}
   finally{processingFolders=false;if(changedFolders.size)handleFolderChanges()}
  },1400);
@@ -641,7 +743,7 @@ async function scan(auto=false){
   else if(!auto||x.created)notice(`扫描完成 · ${x.videos} 个视频，新增 ${x.created} 部作品，${x.subs} 条字幕关联`);
  }else if(!auto&&!state.db.roots.length&&!state.db.works.length){dlg.add('anime','add',state);return}
  updateCalendar().catch(error);
- if(auto&&!settings.scanOnOpen&&!settings.pullOnOpen&&!settings.bangumiSync)return;
+ if(auto&&!settings.scanOnOpen&&(settings.bangumiMirror||!settings.pullOnOpen&&!settings.bangumiSync))return;
  await refresh(false,auto);
 }
 async function searchOnline(){
@@ -660,6 +762,17 @@ async function searchOnline(){
 function chooseKind(){
  return modal.querySelector('.choose-types .active')?.dataset.kind||'anime';
 }
+function showUpdate(status){
+ const first=!state.appUpdate;
+ state.appUpdate=status;
+ if(first&&state.route==='settings')render();
+ paintUpdate(status);
+}
+window.addEventListener('appUpdate',e=>showUpdate(e.detail));
+async function updateAction(action,enabled){
+ if(action==='restart'&&job)throw new Error('请等当前任务完成后再重启。');
+ showUpdate(await request('appUpdate',{action,enabled}));
+}
 function confirm(body,next,label,extra='',danger=false){
  dlg.ask('请确认',`<p>${esc(body)}</p>`,next,extra,label,danger);
 }
@@ -673,6 +786,12 @@ async function handle(el){
  case 'close':close();break;
  case 'back':back();break;
  case 'job':if(job)dlg.taskDialog(job);break;
+ case 'openUpdates':{
+   const focus=()=>$('#updatesTitle')?.scrollIntoView({block:'center'});
+   if(state.route==='settings')focus();else go('settings','','',null,{after:focus});
+   break;
+ }
+ case 'appUpdate':await updateAction(value);break;
  case 'cancelJob':job?.task.cancel();close();break;
  case 'scan':await scan();break;
  case 'journal':case 'journalIssues':await journal(a==='journalIssues');break;
@@ -708,7 +827,7 @@ async function handle(el){
    // A restored profile must start with its own slideshow and viewing preferences.
    clearTimeout(searchTimer);$('#search').value='';playbackDirty=false;
    Object.assign(state,{route:'home',id:'',backTo:'',originRow:null,selected:{},expanded:false,filter:'',
-    year:null,month:0,statsDay:'',search:'',day:null,revealed:null,immersive:false,wallKind:'',
+    year:null,month:0,statsDay:'',search:'',lookup:null,day:null,revealed:null,immersive:false,wallKind:'',
     slidePaused:undefined,activeSlide:null,latest:null});
    showSearch(false);await load(0);
    releaseWarmup=warmInterface(view,state);
@@ -731,16 +850,25 @@ async function handle(el){
  }
  case 'updateCalendar':await updateCalendar(true);break;
  case 'wholeYear':selectPeriod(state.premieres.year,0);break;
- case 'morePremieres':appendPremieres(view,state);break;
+ case 'morePremieres':await morePremieres();break;
  case 'chooseMonth':selectPeriod(state.premieres.year,Number(value));break;
  case 'monthGroup':refineMonth('group',value);break;
  case 'clearMonth':changeSection(()=>{Object.assign(state.premieres,{group:'all',filter:'all',term:'',shown:0});render(0)});break;
  case 'refreshMonth':await readMonth(true);break;
- case 'previewPremiere':go('preview',value,'',el);break;
+ case 'previewSearch':{
+  const entry=selectedPremiere(state,value);
+  if(entry)dlg.dialog('Bangumi',searchPreview(entry),'','','searchPreview');
+  break;
+ }
+ case 'quickSearchWish':await addPremiere(value,true);break;
+ case 'previewPremiere':{
+  const tile=modal.open?view.querySelector('[data-subject="'+CSS.escape(value)+'"]'):el;
+  go('preview',value,'',tile);break;
+ }
  case 'premiereWeb':await request('web',{target:'premiere',subjectId:selectedPremiere(state)?.subject.id});break;
  case 'addPremiere':await addPremiere(value);break;
  case 'confirmPremiere':await addPremiere(value,el.dataset.quick==='true',true);break;
- case 'seriesLoad':case 'seriesDetail':case 'seriesClose':case 'seriesOpen':case 'retrySeries':case 'seriesResource':case 'seriesAdd':case 'seriesAll':case 'seriesConfirmed':
+ case 'seriesLoad':case 'seriesDetail':case 'seriesClose':case 'seriesOpen':case 'retrySeries':case 'seriesResource':case 'seriesAdd':case 'seriesAddConfirmed':case 'seriesAll':case 'seriesConfirmed':
    await seriesAction(a,el,state,{load,notice,flushStatus,go});break;
  case 'refresh':if(!state.db.settings.fetchMetadata)throw new Error('请先打开自动匹配作品资料。');await refresh(true);break;
  case 'pickPlayer':case 'resetPlayer':await change(a,{},'已更新播放器。');break;
@@ -772,7 +900,11 @@ async function handle(el){
  case 'askFinish':finishDialog(dlg,w,state.db.settings);break;
  case 'finishYes':case 'finishNo':{
    await change('finish',{...args,done:a==='finishYes'});
-   if(a==='finishYes')reviewOffer(dlg,state.db.works.find(x=>x.id===id));
+   if(a==='finishYes'){
+    const finished=state.db.works.find(x=>x.id===id);
+    if(reviewPaused(finished,state))notice('已在本机标记为已看完。');
+    else if(finished)reviewOffer(dlg,finished);
+   }
    else notice('保留原有观看状态。');
    break;
  }
@@ -783,7 +915,7 @@ async function handle(el){
  }
  case 'select':state.selected[id]=fid;render();break;
  case 'expand':state.expanded=!state.expanded;render();break;
- case 'more':dlg.more(w);break;
+ case 'more':dlg.more(w,state);break;
  case 'edit':dlg.edit(w);break;
  case 'unlock':el.classList.toggle('on');break;
  case 'saveEdit':{
@@ -809,13 +941,29 @@ async function handle(el){
  case 'confirm':dlg.ask('核对 Bangumi 条目',`${bangumiIdentity(state,w.bangumiId)}<p>请确认「${esc(w.title)}」与上方条目对应。核对后可以手动提交评分和短评。${w.pendingBangumi?'待同步的观看状态也将继续同步。':''}</p>${act('source','打开网站核对','light','external')}`,'confirmLink','','条目正确');break;
  case 'confirmLink':await change('confirm',{id},'已确认关联。');break;
  case 'refetch':await change('refetch',{id},'已更新未锁定的资料。');break;
- case 'find':showSearch();break;
- case 'endSearch':endSearch();break;
+ case 'find':openSearch();break;
+ case 'endSearch':clearSearch();break;
+ case 'searchSource':
+  if(state.lookup?.source!==value)submitSearch(value);
+  $('#search').focus({preventScroll:true});break;
+ case 'retrySearch':case 'moreSearch':
+  if(state.route==='search'&&state.lookup?.source==='bgm'){
+   searches.read(state.lookup,!!state.lookup.page);render();
+  }
+  break;
  case 'accounts':case 'gallerySettings':accountSettings();break;
- case 'checkConnections':await validate(value||'',true);break;
+ case 'checkConnections':await validate(value);break;
  case 'graphics':await inspectGraphics(state,true);break;
- case 'network':networkDialog();break;
- case 'testSources':await testSources();break;
+ case 'openNetwork':networkSettings();break;
+ case 'chooseNetwork':
+   if(switchingNetwork)break;
+   if(value==='mirror'&&!state.db.settings.bangumiMirror)mirrorConsent();
+   if(value==='official'&&state.db.settings.bangumiMirror)await switchNetwork(false);
+   break;
+ case 'useMirror':
+   if(modal.open&&modal.dataset.name==='mirrorConsent')await switchNetwork(true);
+   break;
+ case 'network':case 'mirrorNetwork':await networkDialog(!!state.db.settings.bangumiMirror,a==='mirrorNetwork');break;
  case 'heroArt':{
    const target=state.db.works.find(x=>x.id===id);if(!target)return;
    go('detail',id,'',null,{instant:true});openGallery(target,state,'backdrop',load);break;
@@ -918,6 +1066,11 @@ function setScoreLimit(input){
 document.addEventListener('change',async e=>{
  const t=e.target;
  try{
+   if(t.id==='autoUpdate'){
+    try{await updateAction('automatic',t.checked)}
+    finally{t.checked=state.appUpdate.enabled}
+    return;
+   }
    if(t.id==='annualYear'){const year=Number(t.value);changeSection(()=>{state.year=year;state.month=0;state.statsDay='';render(0)})}
    else if(t.id==='monthYear')selectPeriod(Number(t.value),state.premieres.month);
    else if(t.id==='monthFilter')refineMonth('filter',t.value);
@@ -945,7 +1098,7 @@ document.addEventListener('change',async e=>{
  }catch(err){error(err);await load()}
 });
 document.addEventListener('load',({target})=>{
- if(target instanceof HTMLImageElement&&target.classList.contains('preview-hi'))target.classList.add('ready');
+ if(target instanceof HTMLImageElement&&target.matches('img.preview-hi,.preview-art .poster:only-child>img'))showPreviewPoster(target);
 },true);
 document.addEventListener('error',({target})=>{
  if(target instanceof HTMLImageElement&&target.dataset.original){
@@ -959,7 +1112,7 @@ function statusMessage(w,status){
  return '《'+w.title+'》已移至「'+statuses[status]+'」。';
 }
 document.addEventListener('contextmenu',ev=>{
- const premiere=ev.target.closest('.month-card[data-subject]');
+ const premiere=ev.target.closest('.month-card[data-subject]')||ev.target.closest('.search-result')?.querySelector('.month-card');
  if(premiere&&view.contains(premiere)){
   ev.preventDefault();
   if(!state.db||modal.open||premiere.disabled||ev.pointerType==='touch')return;
@@ -967,7 +1120,7 @@ document.addEventListener('contextmenu',ev=>{
   return;
  }
  const card=ev.target.closest('[data-open]');
- if(card){ev.preventDefault();go('detail',card.dataset.open,'',card,{instant:true});dlg.more(work())}
+ if(card){ev.preventDefault();go('detail',card.dataset.open,'',card,{instant:true});dlg.more(work(),state)}
 });
 document.addEventListener('dblclick',ev=>{
  const b=ev.target.closest('.episode');
@@ -980,13 +1133,19 @@ view.addEventListener('input',e=>{
   $('.wall-grid')?.style.setProperty('--size',state.wallSize+'px');
  }
 });
-$('#search').addEventListener('input',()=>{
- clearTimeout(searchTimer);searchTimer=setTimeout(()=>{
-  const q=val('search').trim();
-  if(q)go('search','',q);else if(state.route==='search')back();
- },160);
-});
+function queueSearch(e){
+ clearTimeout(searchTimer);
+ if(e.isComposing)return;
+ if(state.route==='search'&&val('search').trim()!==state.search)searches.cancel();
+ const online=state.route==='search'&&state.lookup?.source==='bgm';
+ searchTimer=setTimeout(()=>submitSearch(),online?380:160);
+}
+$('#search').addEventListener('compositionstart',()=>clearTimeout(searchTimer));
+$('#search').addEventListener('compositionend',queueSearch);
+$('#search').addEventListener('input',queueSearch);
 document.addEventListener('keydown',e=>{
+ // The first Escape belongs to an expanded picker, including inside a dialog.
+ if(e.key==='Escape'&&e.target.closest?.('select:is(:open)'))return;
  if(modal.open){
   if(e.key==='Escape'){
    const cancel=modal.querySelector('.review-decision:not([hidden]) [data-act=cancelReviewAction]');
@@ -1006,7 +1165,9 @@ document.addEventListener('keydown',e=>{
   const next=days[Math.max(0,Math.min(days.length-1,index+step))];
   e.target.tabIndex=-1;next.tabIndex=0;next.focus();return;
  }
- if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();showSearch();return}
+ if(e.isComposing||e.keyCode===229)return;
+ if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch();return}
+ if(e.key==='Enter'&&e.target.id==='search'){e.preventDefault();submitSearch(undefined,true);return}
  if(e.key==='Escape'&&document.querySelector(':popover-open'))return;
  if(e.key==='Escape'&&e.target.id==='monthTerm'&&e.target.value){
   e.preventDefault();e.target.value='';refineMonth('term','');return;
@@ -1036,6 +1197,7 @@ $('#add').innerHTML=i('plus')+'添加本地视频';
 try{
  await load(0);
  document.documentElement.dataset.ready='true';
+ updateAction('status').catch(error);
  primeDetailPaint(state,detail);
  primeDetailText(view,state,detail);
  releaseWarmup=warmInterface(view,state);
@@ -1043,7 +1205,5 @@ try{
  if(state.db.settings.autoBackup)request('backup',{automatic:true}).then(r=>{
    if(r)state.db.settings.lastBackup=r.created;
  }).catch(e=>notice('自动备份未完成。'+e.message,7000));
- const verification=validate().catch(error);
  await scan(true);
- await verification;
 }catch(e){if(!state.db)view.innerHTML=`<div class="empty"><h2>无法打开片库</h2><p>${esc(e.message)}</p></div>`;else error(e)}

@@ -3,7 +3,7 @@ namespace ATF;
 // The UI sees status and timestamps only. Verifying a saved session never writes to the remote account.
 public sealed record ConnectionState(string State,bool Saved,DateTimeOffset? CheckedAt,string Message)
 {
-    public bool Usable=>Saved && State is not ("expired" or "unreadable" or "changed");
+    public bool Usable=>Saved && State is not ("expired" or "unreadable" or "changed" or "paused");
 }
 public sealed partial class Providers
 {
@@ -15,6 +15,7 @@ public sealed partial class Providers
     {
         if(key is not ("tmdb" or "bgm"))throw new ArgumentException("无效的资料源。");
         lock(statusLock){
+            if(key=="bgm"&&UsingMirror)return new("paused",secrets.Present(key),null,BangumiNetwork.Paused);
             if(status.TryGetValue(key,out var c))return c;
             if(secrets.Get(key)!="")return new("pending",true,null,"已保存，等待验证");
             if(secrets.Present(key))return new("unreadable",true,null,"当前 Windows 用户无法读取令牌，请重新连接。");
@@ -25,6 +26,7 @@ public sealed partial class Providers
     public void ReplaceToken(string key,string token)
     {
         lock(statusLock){
+            if(key=="bgm"&&UsingMirror)throw new ProviderException(BangumiNetwork.Paused);
             secrets.Set(key,token);
             seen[key]=Interlocked.Increment(ref sequence);
             if(string.IsNullOrEmpty(token))status.Remove(key);
@@ -54,6 +56,7 @@ public sealed partial class Providers
     public async Task<Account?> CheckSession(string key,string expectedUser,CancellationToken ct)
     {
         if(key is not ("bgm" or "tmdb"))throw new ArgumentException("无效的资料源。");
+        if(key=="bgm"&&UsingMirror)return null;
         var token=secrets.Get(key);
         if(token==""){
             lock(statusLock){
@@ -89,7 +92,8 @@ public sealed partial class Catalog
             var me=await Online.CheckSession(key,current,ct);
             if(me==null||!Online.Has("bgm"))return;
             Store.Update(db=>{
-                if(db.Settings.BangumiUser!=current)return;
+                if(db.Settings.BangumiMirror||db.Settings.BangumiUser!=current)return;
+                if(current!=me.Username)db.Settings.ConfirmPublicWish=true;
                 db.Settings.BangumiUser=me.Username;db.Settings.BangumiDisplay=me.Display;
             });
         }

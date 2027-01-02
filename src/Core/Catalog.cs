@@ -13,7 +13,11 @@ public sealed partial class Catalog
     public readonly ISecrets Secrets;
     public readonly LibraryBackups Backups;
     public Catalog(LibraryStore store,Providers online,ImageCache art,ISecrets secrets)
-    {Store=store;Online=online;Art=art;Secrets=secrets;Backups=new(store,art);}
+    {
+        Store=store;Online=online;Art=art;Secrets=secrets;Backups=new(store,art);
+        Online.Network.Select(store.ReadSettings().BangumiMirror);
+        Art.Network=Online.Network;
+    }
     readonly object scanGate=new();
     public CheckResult Scan(IEnumerable<MediaRoot>? roots,CancellationToken ct,bool? autoMatch=null,string? watchRoot=null,
         bool quiet=false,IProgress<ProgressEvent>? progress=null)
@@ -339,7 +343,7 @@ public sealed partial class Catalog
         w.Fetched==null||w.Rating==null||
         w.CanUpdate("poster")&&(w.Poster==""||ImageCache.Trusted(w.Poster))||
         w.CanUpdate("backdrop")&&(w.Backdrop==""||ImageCache.Trusted(w.Backdrop)));
-    public async Task<RefreshReport> Refresh(bool force,IProgress<ProgressEvent>? progress,CancellationToken ct,bool gapsOnly=false)
+    public async Task<RefreshReport> Refresh(bool force,IProgress<ProgressEvent>? progress,CancellationToken ct,bool gapsOnly=false,bool incremental=false)
     {
         var initial=Store.Read();
         var now=DateTimeOffset.UtcNow;
@@ -349,6 +353,7 @@ public sealed partial class Catalog
         }
         bool Due(Work w){
             if(!initial.Settings.FetchMetadata||w.Locked.Contains("all")||w.Manual&&w.SourceId==0)return false;
+            if(incremental&&!force&&(w.Fetched.HasValue||!w.Files.Any(f=>!f.Missing)))return false;
             var missing=MissingDetails(w);
             if(gapsOnly&&!missing)return false;
             if(force||missing&&w.LastDetailCheck==null&&w.Fetched!=null)return true;
@@ -366,6 +371,8 @@ public sealed partial class Catalog
             int before=updated;
             progress?.Report(new("metadata",++i,todo.Count,w.Title));
             string source=w.SourceId!=0?w.Source:w.Kind switch {Media.Anime=>"bgm",Media.Tv=>Online.Has("tmdb")?"tmdbTv":"maze",_=>"tmdbMovie"};
+            // Never submit a list of titles derived from local files to a third party.
+            if(source=="bgm"&&Online.UsingMirror)continue;
             if(source.StartsWith("tmdb")&&!Online.Has("tmdb")){warnings.Add("电影及 TMDB 资料需要在设置中填写读取令牌。");continue;}
             if(paused.Contains(source)&&source!="bgm")continue;
             try{

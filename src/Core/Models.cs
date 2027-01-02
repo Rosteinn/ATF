@@ -46,8 +46,10 @@ public sealed class Settings
     public bool KitsuArtwork { get; set; } = true;
     public bool FilterSoftBackdrops { get; set; } = true;
     public bool PullOnOpen { get; set; }
+    public bool BangumiMirror { get; set; }
     public bool BangumiSync { get; set; }
     public bool BangumiPrivate { get; set; } = true;
+    public bool ConfirmPublicWish { get; set; } = true;
     public bool BangumiPrompted { get; set; }
     public bool Motion { get; set; } = true;
     public string ColorMode { get; set; } = "system";

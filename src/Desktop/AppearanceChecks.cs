@@ -69,7 +69,7 @@ internal sealed partial class MainForm
         await click(".tile[data-open='"+w.Id+"']");
         await wait("document.querySelector('.detail-art img')?.naturalWidth>0");
         await Shot("dark-detail");
-        await wait("getComputedStyle(document.querySelector('.review-score svg.fill')).color==='rgb(255, 193, 91)'");
+        await wait("getComputedStyle(document.querySelector('.review-score svg.fill')).color==='rgb(255, 189, 24)'");
         RequireFrame(await eval("getComputedStyle(document.querySelector('.detail-text h1')).color")==Json.Write("rgb(243, 243, 246)"),"light heading on picture");
         await click(".detail-actions [data-act=review]");await wait("document.querySelector('#modal[open] #comment')");
         await Shot("dark-review");await click("#modal .dialog-head [data-act=close]");
@@ -88,7 +88,7 @@ internal sealed partial class MainForm
         await wait("document.querySelector('.detail-art img')?.naturalWidth>0");
         await eval("window.originalBanner=document.querySelector('.detail-art img');true");
         await Emulate("light");await Shot("light-detail");
-        await wait("getComputedStyle(document.querySelector('.review-score svg.fill')).color==='rgb(235, 155, 20)'");
+        await wait("getComputedStyle(document.querySelector('.review-score svg.fill')).color==='rgb(229, 147, 9)'");
         await Emulate("dark");await Shot("dark-live");
         RequireFrame(await eval("window.originalBanner===document.querySelector('.detail-art img')")=="true","banner preserved across system changes");
         await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[]}");

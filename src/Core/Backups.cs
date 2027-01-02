@@ -29,7 +29,8 @@ public sealed class LibraryBackups
     {
         var p=library.Settings;
         p.Player=p.BangumiDisplay=p.BangumiUser=p.BackupFolder=p.BackupProfile="";
-        p.WatchFolders=p.AutoBackup=p.PullOnOpen=p.BangumiSync=false;p.BangumiPrivate=true;p.BangumiPrompted=false;
+        p.WatchFolders=p.AutoBackup=p.PullOnOpen=p.BangumiSync=p.BangumiMirror=false;p.BangumiPrivate=true;p.BangumiPrompted=false;
+        p.ConfirmPublicWish=true;
         p.LastAutoBackup=p.LastBackup=null;
         library.Relations.Clear(); // Untrusted network cache can be fetched again.
         foreach(var root in library.Roots)root.Error="";
@@ -211,6 +212,7 @@ public sealed class LibraryBackups
                 var s=library.Settings;var prior=old.Settings;
                 s.Player=prior.Player;s.BangumiUser=prior.BangumiUser;s.BangumiDisplay=prior.BangumiDisplay;
                 s.BangumiPrompted=prior.BangumiPrompted;
+                s.BangumiMirror=prior.BangumiMirror; // Never import another device's consent to a third party.
                 s.BackupProfile=prior.BackupProfile;s.BackupFolder=prior.BackupFolder;s.AutoBackup=prior.AutoBackup;
                 s.LastAutoBackup=prior.LastAutoBackup;s.LastBackup=prior.LastBackup;
                 safety=Export(old,LocalDirectory,$"ATF-Recovery-{DateTime.Now:yyyyMMdd-HHmmss}-{Media.Id()[..6]}.zip",false,ct);

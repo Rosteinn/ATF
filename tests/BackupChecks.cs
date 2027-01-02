@@ -88,6 +88,7 @@ public static partial class Checks
         store.Update(db=>{
             db.Works.Add(entry);db.Roots.Add(new(){Path=file,SingleFile=true,Kind="anime"});
             db.Settings.BangumiUser="user-not-exported";db.Settings.BangumiDisplay="user-not-exported";
+            db.Settings.ConfirmPublicWish=false;
             db.Settings.BangumiSync=true;db.Settings.Player="untrusted-player";
             db.Settings.BackupFolder=Temp("backup-selected");db.Settings.SpoilerGuard=true;
             db.Viewing.Add(new(){WorkId=entry.Id,Kind="anime",Day=new(2026,10,2),PlayedMs=71000});
@@ -142,6 +143,7 @@ public static partial class Checks
         Ok(otherArt.IsStored(w.Poster)&&w.ApprovedBackdrop==w.Backdrop,"restore approved artwork");
         Ok(w.Files[0].PositionMs==85000&&w.TrialMs==81000&&saved.Viewing.Single().PlayedMs==71000,"restore resume and times");
         Eq(saved.Settings.BangumiUser,"local-user","keep local account");
+        Ok(saved.Settings.ConfirmPublicWish,"backup does not import a different account's public wish opt-out");
         Eq(saved.Settings.Player,"only-local","do not execute backed-up player");
         Ok(saved.Settings.SpoilerGuard,"preserve explicitly enabled spoiler mode in backup");
         Ok(!saved.Settings.BangumiSync&&!saved.Settings.PullOnOpen&&saved.Settings.BangumiPrivate&&w.PendingBangumi==null&&w.Account==""&&w.Dirty,

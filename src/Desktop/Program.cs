@@ -60,6 +60,11 @@ internal static class Program
                 transport=new ProgressHttp();
             if(test&&!selfCheck&&File.Exists(Path.Combine(directory,"monthly.flag")))
                 transport=new MonthlyHttp();
+            if(test&&!selfCheck&&File.Exists(Path.Combine(directory,"mirror.flag"))){
+                transport=new MirrorSmokeHttp();images=new MirrorSmokeHttp();
+            }
+            if(test&&!selfCheck&&File.Exists(Path.Combine(directory,"search.flag"))&&
+               !File.Exists(Path.Combine(directory,"public-search.flag")))transport=new SearchHttp();
             if(test&&!selfCheck&&File.Exists(Path.Combine(directory,"shelves.flag"))){
                 transport=new MonthlyHttp();images=new MotionHttp();
             }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://art.atf.invalid https://image.tmdb.org https://lain.bgm.tv https://lain.bangumi.tv https://static.tvmaze.com https://static2.tvmaze.com https://media.kitsu.app; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://art.atf.invalid https://image.tmdb.org https://lain.bgm.tv https://static.tvmaze.com https://static2.tvmaze.com https://media.kitsu.app; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
 <title>ATF · AnimeTvFilm Manager</title>
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="layout.css">
@@ -23,6 +23,8 @@
  <header id="bar">
    <h1 id="heading" class="trim">主页</h1>
    <div class="spacer"></div>
+   <button type="button" class="light small" id="mirrorLink" data-act="openNetwork" title="正在使用第三方镜像，个人功能已暂停。打开网络设置" hidden>镜像网站</button>
+   <button type="button" class="light small" id="updateLink" data-act="openUpdates" hidden></button>
    <button type="button" class="light small" id="job" data-act="job" hidden>
     <svg aria-hidden="true" class="spin" viewBox="0 0 16 16" fill="none">
      <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="29 12"/>

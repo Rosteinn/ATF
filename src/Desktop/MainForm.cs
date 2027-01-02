@@ -43,6 +43,8 @@ internal sealed partial class MainForm : Form
         trackOnClose=preferences.TrackOnClose;
         useGpu=preferences.HardwareAcceleration;
         initialColorMode=preferences.ColorMode;
+        updates=CreateUpdates();
+        updates.Changed+=state=>Send(new{appUpdate=state});
         SetWindowColors(StartsDark(initialColorMode));
         BindCaption();
         Controls.Add(view);
@@ -65,11 +67,17 @@ internal sealed partial class MainForm : Form
             if(!closing){
                 closing=true;
                 captionClock.Stop();
+                updateClock.Stop();
+                if(updates.Busy)updates.Cancel(exiting:true);
                 stop.Cancel();DisconnectFolders();tracking?.Dispose();tracking=null;
             }
-            if(pending.Count!=0&&e.CloseReason!=CloseReason.WindowsShutDown)e.Cancel=true;
+            if((pending.Count!=0||updates.Busy)&&e.CloseReason!=CloseReason.WindowsShutDown)e.Cancel=true;
         };
-        FormClosed+=(_,_)=>{RemoveTray();view.Dispose();stop.Dispose();};
+        FormClosed+=(_,e)=>{
+            RemoveTray();view.Dispose();stop.Dispose();updateClock.Dispose();
+            if(!test&&Result==0&&e.CloseReason==CloseReason.UserClosing&&updates.Ready)StartInstaller();
+            updates.Dispose();
+        };
     }
     async void Initialize(object? sender,EventArgs args)
     {
@@ -96,6 +104,7 @@ internal sealed partial class MainForm : Form
             // Only this WebView maps the image cache. Enable canvas sampling of cached art
             // for the title bar. No database, credential or media directory is mapped here.
             web.SetVirtualHostNameToFolderMapping(ImageCache.LocalHost,catalog.Art.DirectoryPath,CoreWebView2HostResourceAccessKind.Allow);
+            BindBangumiNetwork(web);
             web.NavigationStarting+=(_,e)=>e.Cancel=!string.Equals(e.Uri,Origin,StringComparison.OrdinalIgnoreCase);
             web.NewWindowRequested+=(_,e)=>e.Handled=true;
             web.DownloadStarting+=(_,e)=>e.Cancel=true;
@@ -163,7 +172,8 @@ internal sealed partial class MainForm : Form
         try{
             object? value;
             if(restoring)throw new InvalidOperationException("正在恢复片库，请稍后再试。");
-            if(method=="prepareDisplay")value=await Task.Run(()=>renderCache.Prepare(catalog.Store.Read(),cts.Token),cts.Token);
+            if(method=="appUpdate")value=UpdateCommand(args);
+            else if(method=="prepareDisplay")value=await Task.Run(()=>renderCache.Prepare(catalog.Store.Read(),cts.Token),cts.Token);
             else if(method=="graphics")value=await GraphicsInfo();
             else if(method is "oneDriveTarget" or "backupFolder" or "backupOpen" or "chooseRestore" or "restoreBackup")
                 value=await NativeBackup(method,args,cts.Token);
@@ -179,7 +189,7 @@ internal sealed partial class MainForm : Form
             if(method is "pickRoot" or "rootDrop" or "scan" or "restoreBackup"||method=="settings"&&args.At("watchFolders").ValueKind!=JsonValueKind.Undefined||method=="snapshot"&&!connectedFolders)
                 await ConnectFolders();
             var response=new{seq,value,ok=true,captionBack=customCaption,accounts=catalog.Online.Connections(),previewFiles=method=="snapshot"?renderCache.Files:null};
-            if(method=="snapshot"||value is PremiereMonth){
+            if(method=="snapshot"||value is PremiereMonth or BangumiSearchPage){
                 // Never serialize entire libraries or catalogues on the window thread.
                 string json=await Task.Run(()=>Json.Write(response),cts.Token);
                 if(!closing&&!view.IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);
@@ -197,7 +207,7 @@ internal sealed partial class MainForm : Form
             if(test)File.AppendAllText(Path.Combine(data,"events.log"),method+" "+ex+"\n");
             Send(new{seq,ok=false,error=text,accounts=catalog.Online.Connections()});
         }finally{
-            pending.Remove(seq);if(closing&&pending.Count==0&&!IsDisposed)BeginInvoke(Close);
+            pending.Remove(seq);if(closing&&pending.Count==0&&!updates.Busy&&!IsDisposed)BeginInvoke(Close);
         }
     }
     string[] OpenFiles(string title,string filter,bool multiple=false)
@@ -297,6 +307,8 @@ internal sealed partial class MainForm : Form
             case "resource":OpenBrowser(LibraryActions.SearchUrl(args.S("site"),args.S("query")));return true;
             case "web":{
                 var target=args.S("target");
+                if(target=="bgm"&&catalog.Online.UsingMirror)
+                    throw new InvalidOperationException("请先在网络设置中切换到 Bangumi 官方网站。");
                 string url=target switch{
                     "bgm"=>"https://next.bgm.tv/demo/access-token",
                     "tmdb"=>"https://www.themoviedb.org/settings/api",

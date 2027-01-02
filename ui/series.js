@@ -2,15 +2,12 @@ import {request} from './bridge.js';
 import {act,esc,i,ico,poster,providers,showTitle,statuses} from './views.js';
 import * as dlg from './dialogs.js';
 import {resourceButton} from './resources.js';
+import {selectedPremiere,previewSource,previewArgs} from './premieres.js';
 import {whenSettled,duration,coverClip,motionAllowed} from './motion.js';
 
 let current=null,preview=null;
-export function seriesMount(w){
- return ['bgm','tmdbMovie','tmdbTv','maze'].includes(w.source)&&w.sourceId?
-  '<section class="series-area" aria-label="系列作品" id="series" hidden></section>':'';
-}
 function owned(s,item){
- return s.db.works.find(w=>item.source==='bgm'?w.bangumiId===item.id:
+ return s.db.works.find(w=>item.source==='bgm'?w.bangumiId===item.id||w.source==='bgm'&&w.sourceId===item.id:
   w.source===item.source&&w.sourceId===item.id&&w.season===item.season);
 }
 function asWork(m){return {...m,kind:m.kind||(m.source==='bgm'?'anime':m.source==='tmdbMovie'?'movie':'tv')}}
@@ -25,10 +22,10 @@ function draw(node,s,x){
  el.innerHTML=`<div class="section-title">
  <h2>系列作品</h2><small>${rows.length>1?rows.length+' 部 · ':''}${esc(providers[x.source])}</small>
  ${x.busy?'<span class="spin"></span>':more||x.error?act('seriesLoad',x.error?'重试':rows.length<=1?'查找系列':'继续加载','link','sync'):''}
- ${missing.length&&!x.busy?act('seriesAll',more?'已加载作品加待看':'一键全加待看','secondary','wish',`title="添加 ${missing.length} 部未入库作品，已有作品保持原状态"`):''}
+ ${rows.length>1&&missing.length&&!x.busy?act('seriesAll',more?'已加载作品加待看':'一键全加待看','secondary','wish',`title="添加 ${missing.length} 部未入库作品，已有作品保持原状态"`):''}
  </div>${x.error?`<small class="warning">${esc(x.error)}</small>`:''}
  ${rows.length>1?`<div class="series-row">${rows.map(m=>{
-   const local=owned(s,m),here=local?.id===s.id;
+   const local=owned(s,m),here=x.origin.subjectId?m.id===x.origin.subjectId:local?.id===x.id;
    const name=local?showTitle(local):seriesName(m);
    const tag=here?'<strong>当前作品</strong>':esc(local?statuses[local.status]:m.relation);
    return `<button class="tile" data-key="${esc(m.key)}" data-act="seriesDetail" ${local?`data-owned="${local.id}"`:''}
@@ -38,15 +35,14 @@ function draw(node,s,x){
  }).join('')}</div>`:''}`;
  const row=el.querySelector('.series-row');if(row)row.scrollLeft=slot;
 }
-async function query(x,s,online,round=0){
+async function query(x,s,online,initial=false){
  x.busy=true;x.error='';draw(x.node,s,x);
- const requestPage=request('series',{id:x.id,online});
+ const requestPage=request('series',{...x.origin,online,initial});
  x.request=requestPage;
  try{
   const response=await requestPage;
   if(current!==x)return;
   x.page=response;x.error=response.message;
-  if(online&&response.more&&!x.error&&round<2)return await query(x,s,online,round+1);
  }catch(e){if(current===x)x.error=e.message}
  finally{
   await whenSettled();
@@ -60,19 +56,22 @@ export function seriesSnapshot(){
 }
 export function mountSeries(s,w,saved){
  const el=document.querySelector('#series');
- if(!el||!w){
+ const entry=s.route==='preview'?selectedPremiere(s):null;
+ if(!el||(!w&&!entry)){
   current?.request?.cancel();current=null;return;
  }
- const tag=[w.id,w.source,w.sourceId,w.season,s.db.settings.fetchMetadata,s.tmdb].join('/');
+ const origin=entry?previewArgs(previewSource(s),entry.subject.id):{id:w.id};
+ const source=entry?'bgm':w.source;
+ const tag=[s.route,s.id,source,entry?origin.year:w.sourceId,entry?origin.month:w.season,s.db.settings.fetchMetadata,s.tmdb,s.db.settings.bangumiMirror].join('/');
  if(current?.tag===tag){current.node=el;draw(el,s,current);return}
  current?.request?.cancel();
- const x=current={tag,id:w.id,source:w.source,node:el};
+ const x=current={tag,id:s.id,origin,source,node:el};
  if(saved?.tag===tag){
   x.page=saved.page;x.error=saved.error;
   draw(el,s,x);
   if(!saved.busy)return;
  }
- query(x,s,!!s.db.settings.fetchMetadata&&(!w.source.startsWith('tmdb')||s.tmdb));
+ query(x,s,!!s.db.settings.fetchMetadata&&(!source.startsWith('tmdb')||s.tmdb),true);
 }
 function previewInfo(s,entry){
  const {item,meta,error}=entry;
@@ -184,7 +183,7 @@ function openSeries(s,parent,item){
     (!item.source.startsWith('tmdb')||s.tmdb)))readPreview(s,entry);
 }
 async function readPreview(s,entry){
- const req=entry.task=request('seriesDetails',{id:entry.parent,key:entry.item.key});
+ const req=entry.task=request('seriesDetails',{...entry.parent,key:entry.item.key});
  try{
   const meta=await req,local=owned(s,entry.item);
   if(req!==entry.task||preview!==entry||entry.closing)return;
@@ -226,8 +225,11 @@ export async function seriesAction(a,el,s,{load,notice,flushStatus,go}){
    info.classList.remove('loaded');info.innerHTML=previewInfo(s,entry);
    return readPreview(s,entry);
   }
-  if(a!=='seriesAdd')return;
-  const result=await request('addSeries',{id:parent,key:item.key,all:false});
+  if(a==='seriesAdd'&&item.source==='bgm'&&dlg.askPublicWish(s.db.settings,item.title,'seriesAddConfirmed'))return;
+  if(a!=='seriesAdd'&&a!=='seriesAddConfirmed')return;
+  const skipWishPromptFor=a==='seriesAddConfirmed'?dlg.skipWishPromptFor():'';
+  const result=await request('addSeries',{...parent,key:item.key,all:false,skipWishPromptFor});
+  if(a==='seriesAddConfirmed'&&dlg.modal.open)dlg.modal.close();
   await load();
   const target=owned(s,item);
   if(preview===entry&&target&&!entry.closing){
@@ -236,7 +238,7 @@ export async function seriesAction(a,el,s,{load,notice,flushStatus,go}){
    box.querySelector('.series-head .icon-btn').insertAdjacentHTML('beforebegin',`<span class="chip soft">${esc(statuses[target.status])} · 已入库</span>`);
    box.querySelector('[data-act=seriesOpen]').focus({preventScroll:true});
   }
-  notice(result.added.length?'已加入待看。':'已在片库中，原有状态和进度保持不变。');
+  notice(result.added.length?(s.db.settings.bangumiMirror&&item.source==='bgm'?'已加入本地待看。':'已加入待看。'):'已在片库中，原有状态和进度保持不变。');
   for(const id of result.added)await flushStatus(id);
   return;
  }
@@ -245,18 +247,18 @@ export async function seriesAction(a,el,s,{load,notice,flushStatus,go}){
  const item=x.page?.members?.find(m=>m.key===key);
  if(a==='seriesLoad')return query(x,s,true);
  if(a==='seriesDetail'&&item){
-  return openSeries(s,x.id,item);
+  return openSeries(s,x.origin,item);
  }
  const all=a==='seriesAll'||a==='seriesConfirmed',p=s.db.settings;
  if(!all)return;
- if(a==='seriesAll'&&p.bangumiSync&&!p.bangumiPrivate&&x.source==='bgm'){
+ if(a==='seriesAll'&&!p.bangumiMirror&&p.bangumiSync&&!p.bangumiPrivate&&x.source==='bgm'){
    dlg.ask('加入待看','<p>尚未收藏的动漫会同步到 Bangumi，可能公开可见。已收藏的作品将保留原有状态。</p>','seriesConfirmed','','全部加入');return;
  }
- const result=await request('addSeries',{id:x.id,key,all});
+ const result=await request('addSeries',{...x.origin,key,all});
  if(dlg.modal.open)dlg.modal.close();
  await load();
  const added=result.added;
- notice(added.length?'已加入待看 '+added.length+' 部，已有作品状态保持不变。':'系列作品已全部入库。');
+ notice(added.length?(p.bangumiMirror&&x.source==='bgm'?'已加入本地待看 ':'已加入待看 ')+added.length+' 部，已有作品状态保持不变。':'系列作品已全部入库。');
  // The status queue is durable even if ATF closes during the batch.
  for(const id of added)await flushStatus(id);
 }

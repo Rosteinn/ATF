@@ -26,6 +26,10 @@ public sealed partial class Catalog
     public async Task<object?> Execute(string command,JsonElement args,IProgress<ProgressEvent>? report,CancellationToken ct)
     {
         string id=args.S("id"),file=args.S("file");
+        // Commands must be safe even if an old dialog or shortcut outlives a source change.
+        if(Online.UsingMirror&&(command is "import" or "pull" or "push" or "setVisibility" or "cloudVisibility" or "syncBangumi"||
+           command is "credential" or "disconnect" or "checkConnections"&&args.S("provider")=="bgm"))
+            throw new InvalidOperationException(BangumiNetwork.Paused);
         void Edit(Action<Work> operation)=>Store.Update(db=>operation(db.Get(id)));
         void Settings(Action<Settings> operation)=>Store.Update(db=>operation(db.Settings));
         switch(command){
@@ -36,16 +40,22 @@ public sealed partial class Catalog
             case "clearJournal":Store.Update(db=>db.SyncLog.Clear());break;
             case "backup":return Backups.Save(args.B("automatic"),ct);
             case "calendar":return await Calendar(args.B("force"),ct);
-            case "premieres":return await Premieres(args.I("year"),args.I("month",-1),args.B("force"),ct,report);
-            case "addPremiere":return await AddPremiere(args.I("year"),args.I("month",-1),args.L("subjectId"),ct);
-            case "series":return await Series(id,args.B("online"),ct);
-            case "seriesDetails":return await SeriesDetails(id,args.S("key"),ct);
-            case "addSeries":return AddSeries(id,args.S("key"),args.B("all"));
-            case "network":return await Online.CheckNetwork(ct);
-            case "checkConnections":return await VerifyConnections(args.S("provider"),ct);
+            case "premieres":return await Premieres(args.I("year"),args.I("month",-1),args.B("force"),ct,report,args.I("offset"));
+            case "searchBangumi":return await SearchBangumi(args.S("query"),args.I("offset"),ct);
+            case "addPremiere":return await AddPremiere(args.I("year"),args.I("month",-1),args.L("subjectId"),ct,
+                args.B("fromSearch"),args.S("skipWishPromptFor"));
+            case "series":return await Series(await SeriesOriginFor(args,ct),args.B("online"),ct,args.B("initial"));
+            case "seriesDetails":return await SeriesDetails(await SeriesOriginFor(args,ct),args.S("key"),ct);
+            case "addSeries":return AddSeries(await SeriesOriginFor(args,ct),args.S("key"),args.B("all"),args.S("skipWishPromptFor"));
+            case "networkSites":return Providers.NetworkSites;
+            case "network":return await Online.CheckNetwork(args.S("site"),ct,report);
+            case "bangumiNetwork":SetNetwork(args.S("mode"),args.B("confirmed"));break;
+            case "checkConnections":
+                if(args.S("provider") is not ("bgm" or "tmdb"))throw new ArgumentException("请选择要验证的账户。");
+                return await VerifyConnections(args.S("provider"),ct);
             case "scan":return Scan(null,ct,quiet:args.B("automatic"),progress:report);
             case "watchScan":return Scan(null,ct,watchRoot:Media.Required(id),quiet:true,progress:report);
-            case "refresh":return await Refresh(args.B("force"),report,ct);
+            case "refresh":return await Refresh(args.B("force"),report,ct,incremental:args.B("incremental"));
             case "syncBangumi":return await SyncBangumi(id,report,ct);
             case "rootDrop":Store.Update(db=>LibraryActions.DropRoot(db,id));break;
             case "restoreExcluded":Store.Update(db=>db.Excluded.Clear());return Scan(null,ct);
@@ -64,7 +74,11 @@ public sealed partial class Catalog
                 if(w.Backdrop==""||w.Backdrop!=args.S("url"))throw new InvalidOperationException("横图已更新，请重新预览。");
                 w.ApprovedBackdrop=args.B("allow")?w.Backdrop:"hidden";
             });break;
-            case "rate":Edit(w=>LibraryActions.Rate(w,args.I("status",-1),args.I("score",-1),args.S("comment")));break;
+            case "rate":Store.Update(db=>{
+                var w=db.Get(id);
+                if(db.Settings.BangumiMirror&&w.Kind==Media.Anime)throw new InvalidOperationException(BangumiNetwork.Paused);
+                LibraryActions.Rate(w,args.I("status",-1),args.I("score",-1),args.S("comment"));
+            });break;
             case "watched":Store.Update(db=>{
                 var w=db.Get(id);
                 ChangeWatched(db,w,w.FileById(file),args.B("value"));
@@ -115,6 +129,9 @@ public sealed partial class Catalog
             }
             case "settings":Store.Update(db=>{
                 var s=db.Settings;
+                if(s.BangumiMirror&&new[]{"bangumiSync","bangumiPrivate","bangumiPrompted","confirmPublicWish","pullOnOpen"}
+                    .Any(key=>args.At(key).ValueKind!=JsonValueKind.Undefined))
+                    throw new InvalidOperationException(BangumiNetwork.Paused);
                 if(args.At("bangumiSync").ValueKind==JsonValueKind.True){
                     if(s.BangumiUser==""||!Online.Has("bgm"))throw new InvalidOperationException("请先连接 Bangumi 账户。");
                     s.BangumiSync=true;s.BangumiPrompted=true;
@@ -124,6 +141,8 @@ public sealed partial class Catalog
                 if(args.B("bangumiPrompted")&&s.BangumiUser!=""&&args.S("user")==s.BangumiUser)
                     s.BangumiPrompted=true;
                 s.BangumiPrivate=args.B("bangumiPrivate",s.BangumiPrivate);
+                s.ConfirmPublicWish=!s.BangumiSync||s.BangumiPrivate||s.BangumiUser==""||
+                    args.B("confirmPublicWish",s.ConfirmPublicWish);
                 if(s.BangumiPrivate){
                     foreach(var w in db.Works.Where(x=>x.PendingBangumi is {Private:false}))
                         w.PendingBangumi=w.PendingBangumi! with{Private=true};

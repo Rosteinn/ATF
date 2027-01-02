@@ -38,7 +38,7 @@ public sealed partial class Providers
                 var title=item.S("name_cn",index?.Titles.FirstOrDefault()??original);
                 var picture=item.At("images");
                 rows.Add(new(source,target,MediaNames.SeasonFromTitle(title+" "+original),title,original,
-                    picture.S("large",picture.S("common",picture.S("medium"))),relation,
+                    BangumiNetwork.Cover(picture.S("large",picture.S("common",picture.S("medium")))),relation,
                     item.Year("date")??(index is {Year:>0}?index.Year:null),item.Date("date"),0));
             }
         }else if(source=="tmdbMovie"){
@@ -84,17 +84,35 @@ public sealed partial class Catalog
     static string SeriesKey(string source,long id)=>source+"-"+id;
     static SeriesMember AsMember(Work w)=>new(w.Source,w.SourceId,w.Season,w.Title,w.Original,w.Poster,"当前作品",
         w.Year,w.Premiere,w.Total,w.Summary);
-    static Work? Owned(Library db,SeriesMember m)=>db.Works.Find(w=>
-        m.Source=="bgm"?w.BangumiId==m.Id:w.Source==m.Source&&w.SourceId==m.Id&&w.Season==m.Season);
-    // Walk the graph, including multi-hop sequels. A cycle or a second path cannot duplicate a work.
-    static (List<SeriesMember> Members,List<long> Missing) Walk(Library db,Work anchor)
+    // Discovery has a Bangumi subject, not a library ID. Never insert a placeholder work.
+    readonly record struct SeriesOrigin(string WorkId,SeriesMember? Preview=null)
     {
-        var root=AsMember(anchor);
+        public SeriesMember Resolve(Library db)=>Preview??AsMember(db.Get(WorkId));
+        public Library Read(LibraryStore store)=>Preview==null?store.Read():new(){Relations=store.ReadRelations()};
+    }
+    async Task<SeriesOrigin> SeriesOriginFor(JsonElement args,CancellationToken ct)
+    {
+        var id=args.S("id");
+        if(id!="")return new(id);
+        var entry=await KnownPremiere(args.I("year"),args.I("month",-1),args.L("subjectId"),ct,args.B("fromSearch"));
+        ct.ThrowIfCancellationRequested();
+        var m=entry.Subject;
+        return new("",new("bgm",m.Id,entry.Season,m.Title,m.Original,m.Poster,"当前作品",m.Year,m.Premiere,m.Total,m.Summary,
+            ProvisionalTotal:m.ProvisionalTotal){
+            Rating=m.Rating,Type=m.Type,Tags=m.Tags,Credits=m.Credits,SearchNames=m.SearchNames
+        });
+    }
+    static Work? Owned(Library db,SeriesMember m)=>db.Works.Find(w=>
+        m.Source=="bgm"?w.BangumiId==m.Id||w.Source=="bgm"&&w.SourceId==m.Id:
+        w.Source==m.Source&&w.SourceId==m.Id&&w.Season==m.Season);
+    // Walk the graph, including multi-hop sequels. A cycle or a second path cannot duplicate a work.
+    static (List<SeriesMember> Members,List<long> Missing) Walk(Library db,SeriesMember root)
+    {
         var queue=new Queue<SeriesMember>();queue.Enqueue(root);
         var seen=new Dictionary<string,SeriesMember>{{root.Key,root}};
         var missing=new List<long>();
-        if(anchor.Source is "tmdbTv" or "maze"){
-            foreach(var season in db.Works.Where(w=>w.Source==anchor.Source&&w.SourceId==anchor.SourceId&&w.Id!=anchor.Id)){
+        if(root.Source is "tmdbTv" or "maze"){
+            foreach(var season in db.Works.Where(w=>w.Source==root.Source&&w.SourceId==root.Id&&w.Season!=root.Season)){
                 var member=AsMember(season) with{Relation="第 "+season.Season+" 季"};
                 seen.TryAdd(member.Key,member);
             }
@@ -120,17 +138,20 @@ public sealed partial class Catalog
             .ThenBy(m=>m.Source=="bgm"?m.Distance:0).ThenBy(m=>m.Premiere?.DayOfYear??180).ThenBy(m=>m.Id).ToList();
         return (ordered,missing);
     }
-    public async Task<SeriesPage> Series(string id,bool online,CancellationToken ct)
+    public Task<SeriesPage> Series(string id,bool online,CancellationToken ct)=>Series(new SeriesOrigin(id),online,ct);
+    async Task<SeriesPage> Series(SeriesOrigin origin,bool online,CancellationToken ct,bool initial=false)
     {
         await seriesGate.WaitAsync(ct);
         try{
-            var db=Store.Read();var w=db.Get(id);
-            if(w.SourceId<=0||w.Source is not ("bgm" or "tmdbTv" or "tmdbMovie" or "maze"))return new(new(),false,"");
+            var db=origin.Read(Store);var w=origin.Resolve(db);
+            if(w.Id<=0||w.Source is not ("bgm" or "tmdbTv" or "tmdbMovie" or "maze"))return new(new(),false,"");
             var graph=Walk(db,w);
             string warning="";
             var fresh=new Dictionary<string,RelationList>();
             if(online){
-                for(int i=0;graph.Missing.Count>0&&i<8;i++){
+                // Use cached relations or the current title only. Further hops require "继续加载".
+                int limit=initial?(graph.Members.Count>1?0:1):8;
+                for(int i=0;graph.Missing.Count>0&&i<limit;i++){
                     long next=graph.Missing[0];
                     var key=SeriesKey(w.Source,next);
                     try{
@@ -140,27 +161,34 @@ public sealed partial class Catalog
                     }catch(ProviderException ex){warning=ex.Message;break;}
                 }
                 ct.ThrowIfCancellationRequested();
-                if(fresh.Count>0)Store.Update(current=>{
-                    var live=current.Get(id);
-                    if(live.SourceId!=w.SourceId||live.Source!=w.Source||live.Season!=w.Season)
-                        throw new InvalidOperationException("关联条目已变化，请重新加载系列。");
-                    foreach(var pair in fresh)current.Relations[pair.Key]=pair.Value;
-                });
+                if(fresh.Count>0){
+                    void Merge(Dictionary<string,RelationList> relations){
+                        foreach(var pair in fresh)relations[pair.Key]=pair.Value;
+                    }
+                    if(origin.Preview!=null)Store.UpdateRelations(Merge);
+                    else Store.Update(current=>{
+                        var live=origin.Resolve(current);
+                        if(live.Source!=w.Source||live.Id!=w.Id||live.Season!=w.Season)
+                            throw new InvalidOperationException("关联条目已变化，请重新加载系列。");
+                        Merge(current.Relations);
+                    });
+                }
             }
             return new(graph.Members,graph.Missing.Count>0,warning);
         }finally{seriesGate.Release();}
     }
-    static SeriesMember Member(Library db,Work anchor,string key)=>
+    static SeriesMember Member(Library db,SeriesMember anchor,string key)=>
         Walk(db,anchor).Members.Find(x=>x.Key==key)??throw new ArgumentException("作品未在这个系列中，请更新系列。");
-    public async Task<Meta> SeriesDetails(string id,string key,CancellationToken ct)
+    public Task<Meta> SeriesDetails(string id,string key,CancellationToken ct)=>SeriesDetails(new SeriesOrigin(id),key,ct);
+    async Task<Meta> SeriesDetails(SeriesOrigin origin,string key,CancellationToken ct)
     {
-        var db=Store.Read();var entry=Member(db,db.Get(id),key);
+        var db=origin.Read(Store);var entry=Member(db,origin.Resolve(db),key);
         var details=await Online.Details(entry.Source,entry.Id,entry.Season,ct,preview:true);
         ct.ThrowIfCancellationRequested();
         // Keep only the fields shown by a series tile and its preview. Preserve each edge's
         // relationship and expiry. Merely viewing a title must never create a collection entry.
-        if(details.Source==entry.Source&&details.Id==entry.Id)Store.Update(state=>{
-            foreach(var edges in state.Relations.Values){
+        if(details.Source==entry.Source&&details.Id==entry.Id)Store.UpdateRelations(relations=>{
+            foreach(var edges in relations.Values){
                 int index=edges.Items.FindIndex(x=>x.Key==key);
                 if(index<0)continue;
                 var old=edges.Items[index];
@@ -178,16 +206,17 @@ public sealed partial class Catalog
         });
         return details;
     }
-    public SeriesAdd AddSeries(string id,string key,bool all)
+    public SeriesAdd AddSeries(string id,string key,bool all)=>AddSeries(new SeriesOrigin(id),key,all);
+    SeriesAdd AddSeries(SeriesOrigin origin,string key,bool all,string skipWishPromptFor="")
     {
         return Store.Change(db=>{
-            var anchor=db.Get(id);
+            var anchor=origin.Resolve(db);
             var members=all?Walk(db,anchor).Members:new List<SeriesMember>{Member(db,anchor,key)};
             var ids=new List<string>();int skipped=0;
             foreach(var m in members){
                 if(Owned(db,m)!=null){skipped++;continue;}
                 if(m.Id<=0||m.Source!=anchor.Source||m.Season is <1 or >99)continue;
-                var kind=m.Source=="tmdbTv"||m.Source=="maze"?anchor.Kind:m.Kind;
+                var kind=m.Source is "tmdbTv" or "maze"?db.Get(origin.WorkId).Kind:m.Kind;
                 var entry=new Work{Kind=kind,Key="series:"+m.Key,Season=m.Season,Title=m.Title,
                     Query=m.Original.Length==0?m.Title:m.Original,Manual=true};
                 Apply(entry,m.Metadata(),true);
@@ -196,6 +225,7 @@ public sealed partial class Catalog
                 db.Works.Add(entry);ids.Add(entry.Id);
                 QueueNewAnime(db,entry);
             }
+            if(!all&&anchor.Source=="bgm"&&ids.Count==1)RememberPublicWishChoice(db.Settings,skipWishPromptFor);
             return new SeriesAdd(ids,skipped);
         });
     }
